@@ -21,11 +21,17 @@ export default async function DashboardLayout({
     <SchoolLevelProvider>
       <SidebarProvider>
         <div className="flex flex-col h-screen min-h-screen overflow-hidden bg-slate-100 dark:bg-slate-900">
-          <Header tenantName={profile?.name} logoUrl={profile?.logoUrl} />
+          <Header
+            tenantName={profile?.name}
+            logoUrl={profile?.logoUrl || undefined}
+            userName={userProfile?.name}
+            userEmail={userProfile?.email}
+            role={session?.roleName}
+          />
           <div className="flex flex-1 overflow-hidden relative">
             <Sidebar 
               tenantName={profile?.name} 
-              logoUrl={profile?.logoUrl} 
+              logoUrl={profile?.logoUrl || undefined} 
               role={session?.roleName}
               userName={userProfile?.name}
               userEmail={userProfile?.email}

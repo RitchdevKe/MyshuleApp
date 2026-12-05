@@ -2,16 +2,17 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "138dbb08-0e57-412f-b813-cfa271cd418c";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getPaymentGateways() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.paymentGateway.findMany({
     where: { tenantId: DEFAULT_TENANT_ID }
   });
 }
 
 export async function togglePaymentGateway(providerName: string, isActive: boolean) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const existing = await prisma.paymentGateway.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, providerName }
   });

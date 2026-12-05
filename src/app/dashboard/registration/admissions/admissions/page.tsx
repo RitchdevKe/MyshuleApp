@@ -6,7 +6,7 @@ import {
   User, GraduationCap, Phone, AlertTriangle, CheckCircle2,
   ChevronRight, X, Hash, Shield, Search
 } from "lucide-react";
-import { getApplications, createApplication, updateApplicationStage } from "@/app/actions/applications";
+import { getApplications, createApplication, updateApplicationStage, getApplicationFormOptions } from "@/app/actions/applications";
 import { NewApplicantWizardModal } from "@/components/NewApplicantWizardModal";
 import { ApplicantDetailModal } from "@/components/ApplicantDetailModal";
 
@@ -42,10 +42,6 @@ const avatarGrads = [
   "from-rose-500 to-pink-400"
 ];
 
-const GRADE_OPTIONS = [
-  "Pre-Primary 1", "Pre-Primary 2", "Grade 1", "Grade 2", "Grade 3",
-  "Grade 4", "Grade 5", "Grade 6", "Junior Secondary 1", "Junior Secondary 2", "Junior Secondary 3"
-];
 
 export default function AdmissionsPage() {
   const [modalOpen, setModalOpen] = useState(false);
@@ -53,12 +49,15 @@ export default function AdmissionsPage() {
   const [cards, setCards] = useState<Record<Stage, Applicant[]>>({
     APPLIED: [], REVIEW: [], INTERVIEW: [], ADMITTED: [], REJECTED: []
   });
-  const [form, setForm] = useState({ name: "", grade: "Grade 1", parent: "", phone: "" });
-  const [duplicate, setDuplicate] = useState<Applicant | null>(null);
   const [activeTab, setActiveTab] = useState<Stage | 'ALL'>('ALL');
+  const [formOptions, setFormOptions] = useState<{ grades: string[]; streams: string[] } | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [movingId, setMovingId] = useState<string | null>(null);
 
   const fetchApplications = async () => {
     const res = await getApplications();
+    if (!res.success) setError(res.error || "Failed to load applications.");
     if (res.success && res.data) {
       const grouped: Record<Stage, Applicant[]> = {
         APPLIED: [], REVIEW: [], INTERVIEW: [], ADMITTED: [], REJECTED: []
@@ -72,7 +71,7 @@ export default function AdmissionsPage() {
           grade: app.grade,
           parent: app.parentName,
           phone: app.parentPhone,
-          email: app.formData?.guardianEmail || app.formData?.email || '',
+          email: app.parentEmail || app.formData?.guardianEmail || app.formData?.email || '',
           date: new Date(app.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
           alert: false, // You could add logic here
           initials,
@@ -87,44 +86,43 @@ export default function AdmissionsPage() {
 
   useEffect(() => {
     fetchApplications();
+    // The wizard reads its grade/stream lists on mount, so load real classes up front.
+    getApplicationFormOptions().then(setFormOptions);
   }, []);
 
   const totalCount = Object.values(cards).flat().length;
   const allApplicants = Object.values(cards).flat();
 
-  function checkDuplicate(name: string, parent: string): Applicant | null {
-    const n = name.trim().toLowerCase();
-    const p = parent.trim().toLowerCase();
-    if (!n || !p) return null;
-    return allApplicants.find(a =>
-      a.name.toLowerCase() === n && a.parent.toLowerCase() === p
-    ) ?? null;
-  }
-
-  function handleFormChange(field: string, value: string) {
-    const next = { ...form, [field]: value };
-    setForm(next);
-    if (field === "name" || field === "parent") {
-      setDuplicate(checkDuplicate(next.name, next.parent));
-    }
-  }
-
   async function handleWizardSubmit(data: any) {
     const res = await createApplication(data);
-    if (res.success) {
-      setModalOpen(false);
-      fetchApplications();
-    } else {
-      throw new Error(res.error || "Failed to submit");
-    }
+    if (!res.success) throw new Error(res.error || "Failed to submit");
+    setModalOpen(false);
+    flash(`Application ${res.data?.admissionNumber} added.`);
+    changed();
   }
 
-  async function handleMove(id: string, newStage: Stage) {
-    const res = await updateApplicationStage(id, newStage);
-    if (res.success) {
-      fetchApplications();
-    }
+  function flash(msg: string) {
+    setNotice(msg);
+    setTimeout(() => setNotice(""), 6000);
   }
+
+  function changed() {
+    fetchApplications();
+    window.dispatchEvent(new Event("admissions:changed"));
+  }
+
+  async function handleMove(card: Applicant, newStage: Stage) {
+    if (newStage === "ADMITTED" && !confirm(`Admit ${card.name}? This creates the student record and links the parent.`)) return;
+    setMovingId(card.id);
+    setError("");
+    const res: any = await updateApplicationStage(card.id, newStage);
+    setMovingId(null);
+    if (!res.success) { setError(res.error || "Could not move the application."); return; }
+    flash([res.message || `${card.name} moved to ${newStage}.`, res.warning].filter(Boolean).join(" "));
+    changed();
+  }
+
+  const stageCount = (id: Stage) => cards[id].length;
 
   const displayedApplicants = activeTab === 'ALL' 
     ? columns.flatMap(c => cards[c.id].map(card => ({ card, col: c })))
@@ -135,11 +133,14 @@ export default function AdmissionsPage() {
   return (
     <div>
       <div className="flex items-center gap-2 mb-4">
-        <div className="h-2 rounded-full bg-primary-900 flex-[3]"  title="Applied" />
-        <div className="h-2 rounded-full bg-amber-500 flex-[2]"    title="In Review" />
-        <div className="h-2 rounded-full bg-indigo-600 flex-[1]"   title="Interview" />
-        <div className="h-2 rounded-full bg-emerald-500 flex-[2]"  title="Admitted" />
-        <div className="h-2 rounded-full bg-rose-500 flex-[1]"     title="Rejected" />
+        {columns.map(c => (
+          <div
+            key={c.id}
+            className={`h-2 rounded-full ${c.headerGrad}`}
+            style={{ flex: Math.max(stageCount(c.id), allApplicants.length ? 0.15 : 1) }}
+            title={`${c.title}: ${stageCount(c.id)}`}
+          />
+        ))}
         <span className="text-xs font-black text-slate-500 ml-1">{allApplicants.length} total</span>
 
         <button
@@ -162,10 +163,16 @@ export default function AdmissionsPage() {
                 : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
             }`}
           >
-            {tab.title}
+            {tab.title} ({tab.id === 'ALL' ? allApplicants.length : stageCount(tab.id as Stage)})
           </button>
         ))}
       </div>
+
+      {(error || notice) && (
+        <div role={error ? "alert" : "status"} className={`mb-4 px-4 py-2.5 rounded-xl text-sm font-bold border ${error ? "bg-red-50 text-red-700 border-red-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+          {error || notice}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pb-8">
         {displayedApplicants.map(({ card, col }, i) => (
@@ -224,12 +231,15 @@ export default function AdmissionsPage() {
                 <div className="flex items-center gap-1">
                   {/* Select dropdown to move stages instead of inline buttons since space allows it */}
                   <select
-                    className="text-[10px] font-bold bg-slate-50 border border-slate-200 text-slate-600 rounded-lg px-2 py-1 outline-none cursor-pointer hover:border-primary-300 transition-colors"
+                    aria-label={`Move ${card.name} to stage`}
+                    className="text-[10px] font-bold bg-slate-50 border border-slate-200 text-slate-600 rounded-lg px-2 py-1 outline-none cursor-pointer hover:border-primary-300 transition-colors disabled:opacity-60"
                     value={col.id}
+                    disabled={movingId === card.id || col.id === "ADMITTED"}
+                    title={col.id === "ADMITTED" ? "Already admitted" : "Move to stage"}
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
                       e.stopPropagation();
-                      handleMove(card.id, e.target.value as Stage);
+                      handleMove(card, e.target.value as Stage);
                     }}
                   >
                     {columns.map(c => (
@@ -249,11 +259,13 @@ export default function AdmissionsPage() {
         )}
       </div>
 
-      {modalOpen && (
+      {modalOpen && formOptions && (
         <NewApplicantWizardModal
           onClose={() => setModalOpen(false)}
           onSubmit={handleWizardSubmit}
           existingApplicants={allApplicants}
+          existingGrades={formOptions?.grades}
+          existingStreams={formOptions?.streams}
         />
       )}
 
@@ -261,7 +273,7 @@ export default function AdmissionsPage() {
         <ApplicantDetailModal
           applicant={selectedApplicant}
           onClose={() => setSelectedApplicant(null)}
-          onRefresh={fetchApplications}
+          onRefresh={changed}
         />
       )}
     </div>

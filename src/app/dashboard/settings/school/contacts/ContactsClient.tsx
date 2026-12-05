@@ -22,11 +22,15 @@ export default function ContactsClient({ tenant }: { tenant: any }) {
   const handleSave = () => {
     startTransition(async () => {
       try {
-        await updateSchoolProfile(formData);
+        const res = await updateSchoolProfile(formData);
+        if (!res?.success) {
+          alert(res?.error || "Failed to save contacts");
+          return;
+        }
         router.refresh();
         alert("Contacts saved successfully!");
-      } catch (e) {
-        alert("Failed to save contacts");
+      } catch (e: any) {
+        alert(e?.message || "Failed to save contacts");
       }
     });
   };

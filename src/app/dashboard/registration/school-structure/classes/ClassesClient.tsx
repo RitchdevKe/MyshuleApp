@@ -47,6 +47,10 @@ export default function ClassesClient({ branches, classes }: Props) {
   const [streamName, setStreamName] = useState("");
   const [streamClassId, setStreamClassId] = useState("");
   const [streamCapacity, setStreamCapacity] = useState<number | "">("");
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 3000); };
 
   // Map classes to branches for UI
   const branchesData = branches.map(b => {
@@ -88,6 +92,7 @@ export default function ClassesClient({ branches, classes }: Props) {
     setClassId(null);
     setClassName("");
     setClassBranchId(branches[0]?.id || "");
+    setFormError("");
     setClassModalOpen(true);
   };
 
@@ -95,25 +100,29 @@ export default function ClassesClient({ branches, classes }: Props) {
     setClassId(c.id);
     setClassName(c.name);
     setClassBranchId(branchId);
+    setFormError("");
     setClassModalOpen(true);
   };
 
-  const handleDeleteClass = (id: string) => {
-    if (confirm("Are you sure you want to delete this class?")) {
+  const handleDeleteClass = (id: string, name: string) => {
+    if (confirm(`Are you sure you want to delete ${name}?`)) {
       startTransition(async () => {
-        await deleteClass(id);
+        const res = await deleteClass(id);
+        if (!res?.success) { alert(res?.error || "Failed to delete class."); return; }
+        flash("Class deleted.");
       });
     }
   };
 
   const handleSaveClass = () => {
     startTransition(async () => {
-      if (classId) {
-        await updateClass(classId, { name: className, branchId: classBranchId });
-      } else {
-        await createClass({ name: className, branchId: classBranchId });
-      }
+      setFormError("");
+      const res = classId
+        ? await updateClass(classId, { name: className, branchId: classBranchId })
+        : await createClass({ name: className, branchId: classBranchId });
+      if (!res?.success) { setFormError(res?.error || "Failed to save class."); return; }
       setClassModalOpen(false);
+      flash(classId ? "Class updated." : "Class added.");
     });
   };
 
@@ -122,6 +131,7 @@ export default function ClassesClient({ branches, classes }: Props) {
     setStreamName("");
     setStreamClassId(classes[0]?.id || "");
     setStreamCapacity(40);
+    setFormError("");
     setStreamModalOpen(true);
   };
 
@@ -130,30 +140,37 @@ export default function ClassesClient({ branches, classes }: Props) {
     setStreamName(s.name);
     setStreamClassId(classId);
     setStreamCapacity(s.capacity);
+    setFormError("");
     setStreamModalOpen(true);
   };
 
-  const handleDeleteStream = (id: string) => {
-    if (confirm("Are you sure you want to delete this stream?")) {
+  const handleDeleteStream = (id: string, name: string) => {
+    if (confirm(`Are you sure you want to delete stream ${name}?`)) {
       startTransition(async () => {
-        await deleteStream(id);
+        const res = await deleteStream(id);
+        if (!res?.success) { alert(res?.error || "Failed to delete stream."); return; }
+        setStreamModalOpen(false);
+        flash("Stream deleted.");
       });
     }
   };
 
   const handleSaveStream = () => {
     startTransition(async () => {
-      if (streamId) {
-        await updateStream(streamId, { name: streamName, classId: streamClassId, capacity: Number(streamCapacity) });
-      } else {
-        await createStream({ name: streamName, classId: streamClassId, capacity: Number(streamCapacity) });
-      }
+      setFormError("");
+      const payload = { name: streamName, classId: streamClassId, capacity: Number(streamCapacity) };
+      const res = streamId ? await updateStream(streamId, payload) : await createStream(payload);
+      if (!res?.success) { setFormError(res?.error || "Failed to save stream."); return; }
       setStreamModalOpen(false);
+      flash(streamId ? "Stream updated." : "Stream added.");
     });
   };
 
   return (
     <div className="space-y-6">
+      {notice && (
+        <div role="status" className="fixed top-6 right-6 z-[100] bg-slate-800 text-white px-5 py-3 rounded-2xl shadow-2xl text-sm font-bold">{notice}</div>
+      )}
 
       {/* Toolbar */}
       <div className="bg-white/60 backdrop-blur-xl border border-white/80 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
@@ -177,7 +194,7 @@ export default function ClassesClient({ branches, classes }: Props) {
         
         <div className="flex gap-2">
           <button onClick={openAddStream} className="flex items-center gap-2 px-3 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-sm">
-            <Settings2 className="w-4 h-4" /> Manage Streams
+            <Settings2 className="w-4 h-4" /> Add Stream
           </button>
           <button onClick={openAddClass} className="flex items-center gap-2 px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-md shadow-primary-900/20 hover:-translate-y-0.5 transition-all">
             <Plus className="w-4 h-4" /> Add Class
@@ -245,11 +262,11 @@ export default function ClassesClient({ branches, classes }: Props) {
                         </div>
                         {cls.name}
                       </h3>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button onClick={(e) => { e.stopPropagation(); openEditClass(cls, branch.id); }} className="p-1 hover:bg-slate-200 rounded text-slate-500">
+                      <div className="flex items-center gap-1 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                        <button aria-label={`Edit ${cls.name}`} onClick={(e) => { e.stopPropagation(); openEditClass(cls, branch.id); }} className="p-1 hover:bg-slate-200 rounded text-slate-500">
                           <Edit className="w-4 h-4" />
                         </button>
-                        <button onClick={(e) => { e.stopPropagation(); handleDeleteClass(cls.id); }} className="p-1 hover:bg-rose-200 rounded text-rose-500">
+                        <button aria-label={`Delete ${cls.name}`} disabled={isPending} onClick={(e) => { e.stopPropagation(); handleDeleteClass(cls.id, cls.name); }} className="p-1 hover:bg-rose-200 rounded text-rose-500 disabled:opacity-40">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
@@ -258,13 +275,15 @@ export default function ClassesClient({ branches, classes }: Props) {
                     <div className="flex flex-wrap gap-1.5 mb-6">
                       {cls.streams.map(stream => (
                         <div key={stream.id} className="flex items-center gap-1 px-2 py-1 bg-white text-slate-600 rounded-lg border border-slate-200 text-[10px] font-black uppercase tracking-wider shadow-sm group/stream relative">
-                          <span>{stream.name}</span>
-                          <span className="text-slate-400">({stream.capacity})</span>
+                          <button type="button" aria-label={`Edit stream ${stream.name} of ${cls.name}`} onClick={(e) => { e.stopPropagation(); openEditStream(stream, cls.id); }} className="flex items-center gap-1 uppercase hover:text-indigo-600">
+                            <span>{stream.name}</span>
+                            <span className="text-slate-400">({stream._count?.enrollments ?? 0}/{stream.capacity})</span>
+                          </button>
                           <div className="hidden group-hover/stream:flex absolute -top-8 left-1/2 -translate-x-1/2 bg-white shadow-lg border border-slate-200 rounded-lg p-1 z-10 gap-1">
                             <button onClick={(e) => { e.stopPropagation(); openEditStream(stream, cls.id); }} className="p-1 hover:bg-slate-100 rounded text-slate-600">
                               <Edit className="w-3 h-3" />
                             </button>
-                            <button onClick={(e) => { e.stopPropagation(); handleDeleteStream(stream.id); }} className="p-1 hover:bg-rose-100 rounded text-rose-600">
+                            <button aria-label={`Delete stream ${stream.name} of ${cls.name}`} onClick={(e) => { e.stopPropagation(); handleDeleteStream(stream.id, stream.name); }} className="p-1 hover:bg-rose-100 rounded text-rose-600">
                               <Trash2 className="w-3 h-3" />
                             </button>
                           </div>
@@ -322,6 +341,7 @@ export default function ClassesClient({ branches, classes }: Props) {
                   onChange={e => setClassName(e.target.value)}
                 />
               </div>
+              {formError && <p className="text-sm font-bold text-red-600">{formError}</p>}
             </div>
             <div className="flex items-center justify-end gap-3 mt-6">
               <button 
@@ -378,11 +398,21 @@ export default function ClassesClient({ branches, classes }: Props) {
                   className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-500"
                   placeholder="e.g. 40"
                   value={streamCapacity}
-                  onChange={e => setStreamCapacity(Number(e.target.value))}
+                  onChange={e => setStreamCapacity(e.target.value === "" ? "" : Number(e.target.value))}
                 />
               </div>
+              {formError && <p className="text-sm font-bold text-red-600">{formError}</p>}
             </div>
             <div className="flex items-center justify-end gap-3 mt-6">
+              {streamId && (
+                <button
+                  onClick={() => handleDeleteStream(streamId, streamName)}
+                  disabled={isPending}
+                  className="mr-auto px-4 py-2 text-sm font-bold text-rose-600 hover:bg-rose-50 rounded-xl transition-all disabled:opacity-50"
+                >
+                  Delete Stream
+                </button>
+              )}
               <button 
                 onClick={() => setStreamModalOpen(false)}
                 className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-all"

@@ -35,7 +35,7 @@ export default function ControlsClient({ settings }: { settings: any }) {
 
   const handleSave = () => {
     startTransition(async () => {
-      await updateFinanceSettings({
+      const res = await updateFinanceSettings({
         invoicePrefix: formData.invoicePrefix,
         receiptPrefix: formData.receiptPrefix,
         allowPartialPayments: formData.allowPartialPayments,
@@ -43,6 +43,7 @@ export default function ControlsClient({ settings }: { settings: any }) {
         taxRate: parseFloat(formData.taxRate) || 0,
         defaultCurrency: formData.defaultCurrency,
       });
+      if (!(res as any)?.success) { alert((res as any)?.error || "Failed to save financial controls."); return; }
       router.refresh();
       showToast("Financial controls saved!");
     });

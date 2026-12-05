@@ -2,13 +2,13 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 const ALLOCATION_PATH = "/dashboard/academics/teaching/allocation";
 
 // ── Fetch helpers ─────────────────────────────────────────────────────────────
 
 export async function getAllocationPageData() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const activeYear = await prisma.academicYear.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, isActiveYear: true },
   });
@@ -165,6 +165,7 @@ export async function createAllocation(data: {
   streamIds: string[];
   academicYearId: string;
 }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     // Create one SubjectAllocation per stream
     await prisma.$transaction(
@@ -198,6 +199,7 @@ export async function updateAllocation(data: {
   streamIds: string[];
   academicYearId: string;
 }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     await prisma.$transaction(async (tx) => {
       // Delete old rows

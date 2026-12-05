@@ -1,8 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 // --- Sessions ---
 export async function revokeSession(auditLogId: string) {
@@ -18,6 +17,7 @@ export async function revokeSession(auditLogId: string) {
 }
 
 export async function revokeAllSessions() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     await prisma.auditLog.deleteMany({
       where: { tenantId: DEFAULT_TENANT_ID }
@@ -31,6 +31,7 @@ export async function revokeAllSessions() {
 
 // --- Privacy ---
 export async function getPrivacySettings() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policies = await prisma.securityPolicy.findMany({
     where: {
       tenantId: DEFAULT_TENANT_ID,
@@ -51,6 +52,7 @@ export async function getPrivacySettings() {
 }
 
 export async function savePrivacySetting(name: string, value: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });

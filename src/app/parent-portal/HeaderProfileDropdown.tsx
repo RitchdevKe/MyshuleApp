@@ -2,14 +2,13 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { User, LayoutGrid, Key, Headphones, FileText, Shield, LogOut, Users } from 'lucide-react';
-import { logout } from '@/app/actions/auth';
-import { useRouter } from 'next/navigation';
+import { User, Key, Headphones, LogOut, Users } from 'lucide-react';
+import { performLogout } from '@/lib/auth-client';
 
 export default function HeaderProfileDropdown() {
   const [isOpen, setIsOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const router = useRouter();
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -22,8 +21,8 @@ export default function HeaderProfileDropdown() {
   }, []);
 
   const handleLogout = async () => {
-    await logout();
-    router.push("/login");
+    setIsLoggingOut(true);
+    await performLogout("/login");
   };
 
   return (
@@ -50,21 +49,21 @@ export default function HeaderProfileDropdown() {
 
           <div className="h-px bg-slate-200 dark:bg-slate-700 my-2" />
 
-          <Link href="#" className="flex items-center gap-3 px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" onClick={() => setIsOpen(false)}>
+          <Link href="/parent-portal/settings/password" className="flex items-center gap-3 px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" onClick={() => setIsOpen(false)}>
             <Key className="w-4 h-4 text-slate-500 dark:text-slate-400" />
             <span className="text-slate-700 dark:text-slate-300 text-sm font-medium">Change Password</span>
           </Link>
 
-          <Link href="#" className="flex items-center gap-3 px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" onClick={() => setIsOpen(false)}>
+          <Link href="/parent-portal/settings/support" className="flex items-center gap-3 px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" onClick={() => setIsOpen(false)}>
             <Headphones className="w-4 h-4 text-slate-500 dark:text-slate-400" />
             <span className="text-slate-700 dark:text-slate-300 text-sm font-medium">Customer Support</span>
           </Link>
 
           <div className="h-px bg-slate-200 dark:bg-slate-700 my-2" />
 
-          <button onClick={handleLogout} className="w-full flex items-center gap-3 px-4 py-2 hover:bg-red-50 dark:hover:bg-red-950/30 group transition-colors text-left">
+          <button type="button" disabled={isLoggingOut} onClick={handleLogout} className="w-full flex items-center gap-3 px-4 py-2 hover:bg-red-50 dark:hover:bg-red-950/30 group transition-colors text-left disabled:opacity-50">
             <LogOut className="w-4 h-4 text-red-500 dark:text-red-400 group-hover:scale-110 transition-transform" />
-            <span className="text-red-600 dark:text-red-400 text-sm font-semibold">Sign Out</span>
+            <span className="text-red-600 dark:text-red-400 text-sm font-semibold">{isLoggingOut ? "Signing out..." : "Sign Out"}</span>
           </button>
         </div>
       )}

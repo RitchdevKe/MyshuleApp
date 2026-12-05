@@ -436,10 +436,10 @@ export default function WelfarePage() {
                         {inc.severity}
                       </span>
                       <div className="flex gap-2">
-                        <button onClick={() => openEditIncident(inc)} className="p-1 text-slate-400 hover:text-primary-600 transition-colors">
+                        <button onClick={() => openEditIncident(inc)} aria-label="Edit incident" className="p-1 text-slate-400 hover:text-primary-600 transition-colors">
                           <Edit className="w-4 h-4" />
                         </button>
-                        <button onClick={() => handleDeleteIncident(inc.id)} className="p-1 text-slate-400 hover:text-rose-600 transition-colors">
+                        <button onClick={() => handleDeleteIncident(inc.id)} aria-label="Delete incident" className="p-1 text-slate-400 hover:text-rose-600 transition-colors">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>

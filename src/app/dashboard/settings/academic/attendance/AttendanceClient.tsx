@@ -30,7 +30,11 @@ export default function AttendanceClient({ settings }: { settings: any }) {
 
   const handleSave = () => {
     startTransition(async () => {
-      await updateAcademicSettings(formData);
+      const res = await updateAcademicSettings(formData);
+      if (!res?.success) {
+        alert(res?.error || "Failed to save settings");
+        return;
+      }
       router.refresh();
       showToast("Attendance settings saved!");
     });

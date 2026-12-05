@@ -124,11 +124,56 @@ export async function getTimetableData() {
     }
   }
 
+  // School calendar context so "live" status follows the school's own clock,
+  // working days and term dates (no live lessons on weekends or holidays).
+  const [tenant, activeTerm, settings] = await Promise.all([
+    prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true } }),
+    prisma.academicTerm.findFirst({
+      where: { tenantId, isActiveTerm: true },
+      select: { name: true, startDate: true, endDate: true },
+    }),
+    prisma.academicSettings.findUnique({
+      where: { tenantId },
+      select: {
+        enableRemedialClasses: true,
+        remedialWeekends: true,
+        remedialHolidays: true,
+        remedialStartTime: true,
+        remedialEndTime: true,
+      },
+    }),
+  ]);
+
+  const timezone = tenant?.timezone || "Africa/Nairobi";
+  // Term dates are stored as local midnight; render them as YYYY-MM-DD in the school's timezone.
+  const localDate = (d: Date) => {
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+    } catch {
+      return d.toISOString().slice(0, 10);
+    }
+  };
+
+  const CALENDAR = {
+    timezone,
+    term: activeTerm
+      ? { name: activeTerm.name, start: localDate(activeTerm.startDate), end: localDate(activeTerm.endDate) }
+      : null,
+    remedial: {
+      enabled: !!settings?.enableRemedialClasses,
+      weekends: !!settings?.remedialWeekends,
+      holidays: !!settings?.remedialHolidays,
+      start: settings?.remedialStartTime || null,
+      end: settings?.remedialEndTime || null,
+    },
+  };
+
   return {
     SUBJECTS,
     TEACHERS,
     CLASSES,
     ROOMS,
-    SCHEDULE: schedule
+    SCHEDULE: schedule,
+    CALENDAR,
   };
 }

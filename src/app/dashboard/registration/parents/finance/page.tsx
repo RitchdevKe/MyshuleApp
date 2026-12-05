@@ -1,90 +1,91 @@
 import React from "react";
 import FinanceClient from "./FinanceClient";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+// A parent is responsible for a child's fees when marked as paying fees for that child,
+// or when nobody linked to the child is marked (then every linked parent/guardian sees it).
 
 export default async function FinancePage() {
+  const tenantId = await requireTenantId();
   const parents = await prisma.parent.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    include: {
+    where: { tenantId },
+    orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+    select: {
+      id: true, firstName: true, lastName: true, phonePrimary: true,
       students: {
-        include: {
+        where: { tenantId },
+        select: {
+          isFinancialSponsor: true,
           student: {
-            include: {
-              invoices: true
-            }
-          }
-        }
-      }
-    }
+            select: {
+              id: true, firstName: true, lastName: true, admissionNumber: true,
+              parents: { where: { isFinancialSponsor: true }, select: { id: true } },
+              invoices: {
+                where: { tenantId, status: { notIn: ["DRAFT", "CANCELLED"] } },
+                select: { id: true, invoiceNumber: true, totalAmount: true, amountPaid: true, balanceDue: true, status: true, dueDate: true, issueDate: true },
+              },
+            },
+          },
+        },
+      },
+    },
   });
 
-  let totalOutstanding = 0;
-
+  const now = new Date();
   const data = parents.map(parent => {
-    let balance = 0;
-    const linkedStudents: { name: string; isSponsor: boolean }[] = [];
+    const linkedStudents: { name: string; isSponsor: boolean; responsible: boolean }[] = [];
     const invoices: any[] = [];
-    let isSponsorCount = 0;
-
-    parent.students.forEach(sp => {
-      linkedStudents.push({
-        name: `${sp.student.firstName} ${sp.student.lastName}`,
-        isSponsor: sp.isFinancialSponsor
-      });
-      if (sp.isFinancialSponsor) {
-        isSponsorCount++;
-        sp.student.invoices.forEach(inv => {
-          balance += inv.balanceDue;
-          invoices.push({
-            ...inv,
-            dueDate: inv.dueDate.toISOString(),
-            issueDate: inv.issueDate.toISOString()
-          });
+    for (const sp of parent.students) {
+      const s = sp.student;
+      const name = `${s.firstName} ${s.lastName}`.trim();
+      const responsible = sp.isFinancialSponsor || s.parents.length === 0;
+      linkedStudents.push({ name, isSponsor: sp.isFinancialSponsor, responsible });
+      if (!responsible) continue;
+      for (const inv of s.invoices) {
+        invoices.push({
+          ...inv,
+          studentName: name,
+          dueDate: inv.dueDate.toISOString(),
+          issueDate: inv.issueDate.toISOString(),
         });
       }
-    });
-
-    let hasOverdue = false;
-    const now = new Date();
-    invoices.forEach(inv => {
-      if (inv.balanceDue > 0 && new Date(inv.dueDate) < now) {
-        hasOverdue = true;
-      }
-    });
-
-    const finalStatus = balance === 0 ? "Cleared" : hasOverdue ? "Overdue" : "Pending";
-
-    if (balance > 0) totalOutstanding += balance;
-    
-    // Sort invoices by date desc
-    invoices.sort((a, b) => new Date(b.issueDate).getTime() - new Date(a.issueDate).getTime());
-
+    }
+    invoices.sort((a, b) => b.issueDate.localeCompare(a.issueDate));
+    const balance = Math.round(invoices.reduce((t, i) => t + Math.max(0, i.balanceDue), 0) * 100) / 100;
+    const hasOverdue = invoices.some(i => i.balanceDue > 0 && new Date(i.dueDate) < now);
+    const status = balance <= 0 ? "Cleared" : hasOverdue ? "Overdue" : "Pending";
     return {
       id: parent.id,
-      parentName: `${parent.firstName} ${parent.lastName}`,
+      parentName: `${parent.firstName} ${parent.lastName}`.trim(),
+      phone: parent.phonePrimary,
       linkedStudents,
-      responsibility: isSponsorCount > 0 ? "Yes" : "No",
+      responsibility: linkedStudents.some(s => s.responsible) ? (linkedStudents.some(s => s.isSponsor) ? "Pays fees" : "Shared (no payer set)") : "No",
       balance,
-      lastStatement: invoices.length > 0 ? new Date(invoices[0].issueDate).toLocaleDateString() : "N/A",
-      status: finalStatus,
-      invoices
+      lastStatement: invoices.length ? new Date(invoices[0].issueDate).toLocaleDateString("en-KE") : "No invoices",
+      status,
+      invoices,
     };
   });
 
-  const clearedAccounts = data.filter(d => d.status === "Cleared").length;
-  const pendingAccounts = data.filter(d => d.status === "Pending" || d.status === "Overdue").length;
+  // Count each invoice once, even when several parents share it.
+  const seen = new Set<string>();
+  let totalOutstanding = 0;
+  data.forEach(d => d.invoices.forEach((i: any) => {
+    if (seen.has(i.id)) return;
+    seen.add(i.id);
+    totalOutstanding += Math.max(0, i.balanceDue);
+  }));
 
   return (
-    <FinanceClient 
-      data={data as any} 
+    <FinanceClient
+      data={data as any}
       kpis={{
         totalOutstanding,
-        clearedAccounts,
-        pendingAccounts,
-        statementsSent: 426 // Mocked
-      }} 
+        clearedAccounts: data.filter(d => d.status === "Cleared").length,
+        pendingAccounts: data.filter(d => d.status === "Pending").length,
+        overdueAccounts: data.filter(d => d.status === "Overdue").length,
+      }}
     />
   );
 }

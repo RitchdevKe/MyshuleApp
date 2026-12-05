@@ -3,10 +3,10 @@
 import { HardwareType, HardwareStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getHardwareDevices() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.hardwareDevice.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { createdAt: 'desc' }
@@ -20,6 +20,7 @@ export async function createHardwareDevice(data: {
   macAddress?: string;
   location?: string;
 }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const result = await prisma.hardwareDevice.create({
     data: {
       tenantId: DEFAULT_TENANT_ID,

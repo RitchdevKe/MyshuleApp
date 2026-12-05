@@ -4,6 +4,12 @@ import React, { useState } from "react";
 import { Search, Plus, Filter, Calendar, CalendarCheck, CalendarDays, Clock, MoreHorizontal, Settings2, X, Edit, Trash, CheckCircle2 } from "lucide-react";
 import { createAcademicYear, createAcademicTerm, updateAcademicTerm, setActiveAcademicTerm, setActiveAcademicYear, deleteAcademicTerm, deleteAcademicYear, updateAcademicYear } from "@/app/actions/academic";
 
+// Format a stored date as YYYY-MM-DD in the user's local time (dates are saved as local midnight).
+function toInputDate(d: string | Date) {
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+}
+
 export default function AcademicClient({ academicYears }: { academicYears: any[] }) {
   const [search, setSearch] = useState("");
   const [isYearModalOpen, setIsYearModalOpen] = useState(false);
@@ -12,6 +18,28 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
   const [editingTerm, setEditingTerm] = useState<any>(null);
   const [editingYear, setEditingYear] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  // Runs a server action and reports failures; returns true on success.
+  const run = async (fn: () => Promise<any>, inModal = false) => {
+    setLoading(true);
+    setFormError("");
+    try {
+      const res = await fn();
+      if (!res?.success) {
+        const msg = res?.error || "Something went wrong.";
+        if (inModal) setFormError(msg); else alert(msg);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.error(err);
+      if (inModal) setFormError("Something went wrong."); else alert("Something went wrong.");
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // Form states
   const [formData, setFormData] = useState({ name: "", startDate: "", endDate: "", academicYearId: "" });
@@ -44,6 +72,7 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
   const openNewYearModal = () => {
     setFormData({ name: "", startDate: "", endDate: "", academicYearId: "" });
     setEditingYear(null);
+    setFormError("");
     setIsYearModalOpen(true);
   };
 
@@ -51,81 +80,42 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
     if (academicYears.length === 0) return alert("Please create an Academic Year first.");
     setFormData({ name: "", startDate: "", endDate: "", academicYearId: academicYears[0].id });
     setEditingTerm(null);
+    setFormError("");
     setIsTermModalOpen(true);
   };
 
   const handleSaveYear = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    try {
-      if (editingYear) {
-        await updateAcademicYear(editingYear.id, {
-          name: formData.name,
-          startDate: new Date(formData.startDate),
-          endDate: new Date(formData.endDate)
-        });
-      } else {
-        await createAcademicYear({
-          name: formData.name,
-          startDate: new Date(formData.startDate),
-          endDate: new Date(formData.endDate)
-        });
-      }
-      setIsYearModalOpen(false);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
+    const payload = { name: formData.name, startDate: new Date(`${formData.startDate}T00:00:00`), endDate: new Date(`${formData.endDate}T00:00:00`) };
+    const ok = await run(() => (editingYear ? updateAcademicYear(editingYear.id, payload) : createAcademicYear(payload)), true);
+    if (ok) setIsYearModalOpen(false);
   };
 
   const handleSaveTerm = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    try {
-      if (editingTerm) {
-        await updateAcademicTerm(editingTerm.id, {
-          name: formData.name,
-          startDate: new Date(formData.startDate),
-          endDate: new Date(formData.endDate)
-        });
-      } else {
-        await createAcademicTerm({
-          academicYearId: formData.academicYearId,
-          name: formData.name,
-          startDate: new Date(formData.startDate),
-          endDate: new Date(formData.endDate)
-        });
-      }
-      setIsTermModalOpen(false);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
+    const payload = { name: formData.name, startDate: new Date(`${formData.startDate}T00:00:00`), endDate: new Date(`${formData.endDate}T00:00:00`) };
+    const ok = await run(
+      () => (editingTerm ? updateAcademicTerm(editingTerm.id, payload) : createAcademicTerm({ ...payload, academicYearId: formData.academicYearId })),
+      true
+    );
+    if (ok) setIsTermModalOpen(false);
   };
 
   const handleDeleteTerm = async (id: string) => {
     if (!confirm("Are you sure you want to delete this term?")) return;
-    setLoading(true);
-    await deleteAcademicTerm(id);
-    setLoading(false);
+    await run(() => deleteAcademicTerm(id));
   };
 
   const handleDeleteYear = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this year? It will also delete all its terms.")) return;
-    setLoading(true);
-    await deleteAcademicYear(id);
-    setLoading(false);
+    if (!confirm("Are you sure you want to delete this academic year?")) return;
+    await run(() => deleteAcademicYear(id));
   };
 
   const handleSetActiveTerm = async (id: string, yearId: string) => {
-    setLoading(true);
-    await setActiveAcademicTerm(id);
-    if (!academicYears.find(y => y.id === yearId)?.isActiveYear) {
-      await setActiveAcademicYear(yearId);
+    const ok = await run(() => setActiveAcademicTerm(id));
+    if (ok && !academicYears.find(y => y.id === yearId)?.isActiveYear) {
+      await run(() => setActiveAcademicYear(yearId));
     }
-    setLoading(false);
   };
 
   return (
@@ -264,19 +254,23 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
                             setEditingTerm(t);
                             setFormData({
                               name: t.name,
-                              startDate: new Date(t.startDate).toISOString().split('T')[0],
-                              endDate: new Date(t.endDate).toISOString().split('T')[0],
+                              startDate: toInputDate(t.startDate),
+                              endDate: toInputDate(t.endDate),
                               academicYearId: t.academicYearId
                             });
+                            setFormError("");
                             setIsTermModalOpen(true);
                           }}
+                          aria-label={`Edit ${t.name} ${t.yearName}`}
                           className="p-1.5 text-primary-600 bg-primary-50 hover:bg-primary-100 border border-primary-100 rounded-lg"
                         >
                           <Edit className="w-4 h-4" />
                         </button>
-                        <button 
+                        <button
                           onClick={() => handleDeleteTerm(t.id)}
-                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                          disabled={loading}
+                          aria-label={`Delete ${t.name} ${t.yearName}`}
+                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-50"
                         >
                           <Trash className="w-4 h-4" />
                         </button>
@@ -301,6 +295,7 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
               </button>
             </div>
             <form onSubmit={handleSaveYear} className="p-6 space-y-4">
+              {formError && <p className="text-sm font-bold text-red-600">{formError}</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Year Name</label>
                 <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} placeholder="e.g. 2026/2027" className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-500 outline-none" />
@@ -337,6 +332,7 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
               </button>
             </div>
             <form onSubmit={handleSaveTerm} className="p-6 space-y-4">
+              {formError && <p className="text-sm font-bold text-red-600">{formError}</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Academic Year</label>
                 <select required value={formData.academicYearId} onChange={e => setFormData({...formData, academicYearId: e.target.value})} disabled={!!editingTerm} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-500 outline-none disabled:opacity-70">
@@ -410,11 +406,7 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
                       <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end gap-1">
                           {!y.isActiveYear && (
-                            <button onClick={async () => {
-                              setLoading(true);
-                              await setActiveAcademicYear(y.id);
-                              setLoading(false);
-                            }} className="p-1.5 text-emerald-600 bg-emerald-50 hover:bg-emerald-100 rounded-lg" title="Set Active">
+                            <button onClick={() => run(() => setActiveAcademicYear(y.id))} disabled={loading} aria-label={`Set ${y.name} active`} className="p-1.5 text-emerald-600 bg-emerald-50 hover:bg-emerald-100 rounded-lg disabled:opacity-50" title="Set Active">
                               <CheckCircle2 className="w-4 h-4" />
                             </button>
                           )}
@@ -422,15 +414,16 @@ export default function AcademicClient({ academicYears }: { academicYears: any[]
                             setEditingYear(y);
                             setFormData({
                               name: y.name,
-                              startDate: new Date(y.startDate).toISOString().split('T')[0],
-                              endDate: new Date(y.endDate).toISOString().split('T')[0],
+                              startDate: toInputDate(y.startDate),
+                              endDate: toInputDate(y.endDate),
                               academicYearId: ""
                             });
+                            setFormError("");
                             setIsYearModalOpen(true);
-                          }} className="p-1.5 text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg">
+                          }} aria-label={`Edit year ${y.name}`} className="p-1.5 text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg">
                             <Edit className="w-4 h-4" />
                           </button>
-                          <button onClick={() => handleDeleteYear(y.id)} className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg">
+                          <button onClick={() => handleDeleteYear(y.id)} disabled={loading} aria-label={`Delete year ${y.name}`} className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-50">
                             <Trash className="w-4 h-4" />
                           </button>
                         </div>

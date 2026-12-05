@@ -2,10 +2,10 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getCurriculumOverview() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const [totalSubjects, allocations, exams, recentExams, activeTerms] = await Promise.all([
     prisma.subject.count({ where: { tenantId: DEFAULT_TENANT_ID } }),
     prisma.subjectAllocation.findMany({
@@ -49,6 +49,7 @@ export async function getCurriculumOverview() {
 }
 
 export async function getExams() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.exam.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     include: { academicTerm: true },
@@ -57,6 +58,7 @@ export async function getExams() {
 }
 
 export async function getAcademicTerms() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.academicTerm.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { startDate: 'asc' }
@@ -64,6 +66,7 @@ export async function getAcademicTerms() {
 }
 
 export async function createExam(data: { name: string; academicTermId: string; startDate: Date; endDate: Date }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const result = await prisma.exam.create({
     data: {
       tenantId: DEFAULT_TENANT_ID,

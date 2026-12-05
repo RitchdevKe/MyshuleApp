@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "myshule-staging", "runtimeExecutable": "node", "runtimeArgs": [".claude/dev-staging.mjs"], "port": 5000 }
+  ]
+}

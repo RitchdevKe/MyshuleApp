@@ -4,10 +4,10 @@
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/auth";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 async function getTenantId() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const session = await getSession();
     if (session?.tenantId) return session.tenantId;

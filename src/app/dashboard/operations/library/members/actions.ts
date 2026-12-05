@@ -2,10 +2,10 @@
 
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
-
-const DEFAULT_TENANT_ID = '1e8a93ff-1533-4f1a-b337-1473919ff7f2';
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getLibraryMembers() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const members = await prisma.libraryMember.findMany({
       where: { tenantId: DEFAULT_TENANT_ID },
@@ -31,6 +31,7 @@ export async function getLibraryMembers() {
 }
 
 export async function getStudentsForLibrary() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     // Get students who don't already have a library membership
     const students = await prisma.student.findMany({
@@ -59,6 +60,7 @@ export async function getStudentsForLibrary() {
 }
 
 export async function addLibraryMember(studentId: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     await prisma.libraryMember.create({
       data: {

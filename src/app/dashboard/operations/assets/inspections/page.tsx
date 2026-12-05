@@ -1,11 +1,10 @@
 import React from "react";
 import InspectionsClient from "./InspectionsClient";
 import { getInspections, getFacilities } from "./actions";
-
-// Use a default tenant ID for now, or fetch from auth context
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export default async function InspectionsPage() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const [inspections, facilities] = await Promise.all([
     getInspections(DEFAULT_TENANT_ID),
     getFacilities(DEFAULT_TENANT_ID),

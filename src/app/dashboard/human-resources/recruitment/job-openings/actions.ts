@@ -2,10 +2,10 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getJobOpenings() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     let tenantId = DEFAULT_TENANT_ID;
     const tenant = await prisma.tenant.findFirst();
@@ -31,6 +31,7 @@ export async function createJobOpening(data: {
   location: string;
   status: string;
 }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     let tenantId = DEFAULT_TENANT_ID;
     const tenant = await prisma.tenant.findFirst();

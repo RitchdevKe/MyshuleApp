@@ -2,8 +2,7 @@
 
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getStaffMembers() {
   try {
@@ -33,6 +32,7 @@ export async function getStaffMembers() {
 }
 
 export async function getFeedbacks() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const feedbacks = await prisma.feedback.findMany({
       where: { tenantId: DEFAULT_TENANT_ID },
@@ -63,6 +63,7 @@ export async function getFeedbacks() {
 }
 
 export async function createFeedback(data: { recipientId: string, senderId: string, category: string, content: string }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     await prisma.feedback.create({
       data: {

@@ -1,32 +1,37 @@
 import React from "react";
-import prisma from "@/lib/prisma";
 import LoginClient from "./LoginClient";
-import { headers } from "next/headers";
+import ParentLoginClient from "@/components/auth/ParentLoginClient";
+import StudentLoginClient from "@/components/auth/StudentLoginClient";
+import { getLoginBranding } from "@/lib/login-branding";
+
+export const dynamic = "force-dynamic";
 
 export default async function LoginPage() {
-  const headersList = await headers();
-  const host = headersList.get("host") || "";
-  const domainPrefix = host.split(".")[0];
-  
-  let tenant = null;
-  
-  // Try to find tenant by domain prefix first (e.g. "demo.myshule.ke")
-  if (domainPrefix && domainPrefix !== "app" && domainPrefix !== "localhost:3000") {
-    tenant = await prisma.tenant.findUnique({
-      where: { domainPrefix }
-    });
+  const { portal, backgroundUrl, schoolName, showSchoolName } = await getLoginBranding();
+
+  if (portal === "parent") {
+    return (
+      <ParentLoginClient
+        schoolName={schoolName}
+        showSchoolName={showSchoolName}
+      />
+    );
   }
-  
-  // Fallback to first if not found (or if on app.myshule.ke)
-  if (!tenant) {
-    tenant = await prisma.tenant.findFirst();
+
+  if (portal === "student") {
+    return (
+      <StudentLoginClient
+        schoolName={schoolName}
+        showSchoolName={showSchoolName}
+      />
+    );
   }
 
   return (
-    <LoginClient 
-      backgroundUrl={tenant?.loginBackgroundUrl || undefined}
-      schoolName={tenant?.loginDisplayName || tenant?.name || undefined}
-      showSchoolName={tenant?.showSchoolNameOnLogin ?? true}
+    <LoginClient
+      backgroundUrl={backgroundUrl}
+      schoolName={schoolName}
+      showSchoolName={showSchoolName}
     />
   );
 }

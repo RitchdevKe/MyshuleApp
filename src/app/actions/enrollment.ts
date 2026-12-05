@@ -3,10 +3,10 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { Gender, ParentRelationship, StudentStatus } from '@prisma/client';
-
-const DEFAULT_TENANT_ID = '1e8a93ff-1533-4f1a-b337-1473919ff7f2';
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getEnrollmentFormData() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const [classes, streams, academicYears] = await Promise.all([
     prisma.class.findMany({ where: { tenantId: DEFAULT_TENANT_ID } }),
     prisma.stream.findMany({ where: { tenantId: DEFAULT_TENANT_ID } }),
@@ -21,6 +21,7 @@ export async function getEnrollmentFormData() {
 }
 
 export async function enrollStudent(data: any) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const gender = data.gender === 'M' ? 'MALE' : 'FEMALE';
     const dob = data.dob ? new Date(data.dob) : new Date();

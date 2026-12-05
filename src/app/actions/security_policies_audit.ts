@@ -1,12 +1,12 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "138dbb08-0e57-412f-b813-cfa271cd418c";
+import { requireTenantId } from "@/lib/tenant";
 
 // --- POLICIES ACTIONS ---
 
 async function getConfigValue(name: string, defaultValue: boolean): Promise<boolean> {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -15,6 +15,7 @@ async function getConfigValue(name: string, defaultValue: boolean): Promise<bool
 }
 
 async function setConfigValue(name: string, value: boolean) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -39,6 +40,7 @@ async function setConfigValue(name: string, value: boolean) {
 }
 
 async function getTimeoutValue(name: string, defaultValue: string): Promise<string> {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -47,6 +49,7 @@ async function getTimeoutValue(name: string, defaultValue: string): Promise<stri
 }
 
 async function setTimeoutValue(name: string, value: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -70,6 +73,7 @@ async function setTimeoutValue(name: string, value: string) {
 }
 
 export async function getExtendedPoliciesConfig() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const [ipWhitelist, deviceTrust] = await Promise.all([
     getConfigValue("POLICY_IP_WHITELIST", false),
     getConfigValue("POLICY_DEVICE_TRUST", false)
@@ -92,6 +96,7 @@ export async function saveExtendedPoliciesConfig(config: {
   idleSessionTimeout?: string;
   ipRanges?: string[];
 }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   if (config.ipWhitelist !== undefined) await setConfigValue("POLICY_IP_WHITELIST", config.ipWhitelist);
   if (config.deviceTrust !== undefined) await setConfigValue("POLICY_DEVICE_TRUST", config.deviceTrust);
   if (config.idleSessionTimeout !== undefined) await setTimeoutValue("POLICY_IDLE_TIMEOUT", config.idleSessionTimeout);
@@ -119,6 +124,7 @@ export async function saveExtendedPoliciesConfig(config: {
 // --- AUDIT ACTIONS ---
 
 export async function getFilteredAuditLogs(query: string, filterState: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const baseLogs = await prisma.auditLog.findMany({
     where: { 
       tenantId: DEFAULT_TENANT_ID,
@@ -144,6 +150,7 @@ export async function getFilteredAuditLogs(query: string, filterState: string) {
 }
 
 export async function logAuditExport() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const admin = await prisma.user.findFirst();
   await prisma.auditLog.create({
     data: {

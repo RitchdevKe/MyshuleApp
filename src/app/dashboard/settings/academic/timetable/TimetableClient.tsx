@@ -49,7 +49,11 @@ export default function TimetableClient({ settings }: { settings: any }) {
 
   const handleSave = () => {
     startTransition(async () => {
-      await updateAcademicSettings({ ...formData, breakSlots });
+      const res = await updateAcademicSettings({ ...formData, breakSlots });
+      if (!res?.success) {
+        alert(res?.error || "Failed to save settings");
+        return;
+      }
       router.refresh();
       showToast("Timetable settings saved!");
     });

@@ -1,9 +1,11 @@
 "use client";
 import React, { useState, useRef, useEffect } from "react";
-import { Search, Menu, Bell, MessageSquare, User, GraduationCap, ChevronDown, School } from "lucide-react";
+import Link from "next/link";
+import { Search, Menu, Bell, MessageSquare, User, ChevronDown, School, Settings, LogOut } from "lucide-react";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { useSchoolLevel, SchoolLevel } from "@/contexts/SchoolLevelContext";
 import { AIAssistant } from "@/components/ai/AIAssistant";
+import { performLogout } from "@/lib/auth-client";
 
 const LEVELS: { value: SchoolLevel; label: string; color: string; dot: string }[] = [
   { value: "All",         label: "All Schools",          color: "bg-white/15 text-white border-white/25",                    dot: "bg-secondary-400" },
@@ -13,22 +15,40 @@ const LEVELS: { value: SchoolLevel; label: string; color: string; dot: string }[
   { value: "Senior",      label: "Senior School",        color: "bg-violet-500/25 text-violet-200 border-violet-400/40",     dot: "bg-violet-400" },
 ];
 
-const Header = ({ tenantName, logoUrl }: { tenantName?: string, logoUrl?: string }) => {
+const Header = ({
+  tenantName,
+  logoUrl,
+  userName,
+  userEmail,
+  role,
+}: {
+  tenantName?: string;
+  logoUrl?: string;
+  userName?: string;
+  userEmail?: string;
+  role?: string;
+}) => {
   const { toggleSidebar } = useSidebar();
   const { schoolLevel, setSchoolLevel } = useSchoolLevel();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
 
   const today = new Date();
   const formattedDate = `${today.getDate().toString().padStart(2, "0")}/${(today.getMonth() + 1).toString().padStart(2, "0")}/${today.getFullYear().toString().slice(-2)}`;
 
   const active = LEVELS.find((l) => l.value === schoolLevel) ?? LEVELS[0];
 
-  // Close dropdown on outside click
+  // Close dropdowns on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
+      }
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
       }
     };
     document.addEventListener("mousedown", handler);
@@ -147,9 +167,60 @@ const Header = ({ tenantName, logoUrl }: { tenantName?: string, logoUrl?: string
           <Bell className="w-4 h-4" />
         </button>
 
-        {/* Profile Logo */}
-        <div className="h-8 w-8 ml-1 bg-gradient-to-br from-secondary-500 to-secondary-600 border border-secondary-400 rounded-full flex items-center justify-center cursor-pointer shadow-md hover:shadow-lg transition-all">
-          <User className="w-4 h-4 text-white" />
+        {/* Profile Menu */}
+        <div className="relative ml-1" ref={profileRef}>
+          <button
+            type="button"
+            onClick={() => setProfileOpen((o) => !o)}
+            aria-label="Account menu"
+            className="h-8 w-8 bg-gradient-to-br from-secondary-500 to-secondary-600 border border-secondary-400 rounded-full flex items-center justify-center cursor-pointer shadow-md hover:shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-white/40"
+          >
+            {userName ? (
+              <span className="text-[11px] font-black uppercase text-white">
+                {userName.substring(0, 2)}
+              </span>
+            ) : (
+              <User className="w-4 h-4 text-white" />
+            )}
+          </button>
+
+          {profileOpen && (
+            <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-2xl border border-slate-200 z-50 py-2 text-slate-800 animate-in fade-in zoom-in-95 duration-150">
+              <div className="px-4 py-2 border-b border-slate-100">
+                <p className="text-xs font-bold text-slate-900 truncate">{userName || "School Staff"}</p>
+                {userEmail && <p className="text-[11px] text-slate-500 truncate">{userEmail}</p>}
+                {role && (
+                  <span className="inline-block mt-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-primary-50 text-primary-900">
+                    {role}
+                  </span>
+                )}
+              </div>
+
+              <Link
+                href="/dashboard/settings/school"
+                onClick={() => setProfileOpen(false)}
+                className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <Settings className="w-3.5 h-3.5 text-slate-400" />
+                School Settings
+              </Link>
+
+              <div className="my-1 border-t border-slate-100" />
+
+              <button
+                type="button"
+                disabled={isLoggingOut}
+                onClick={async () => {
+                  setIsLoggingOut(true);
+                  await performLogout("/login");
+                }}
+                className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors text-left disabled:opacity-50"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                {isLoggingOut ? "Signing out..." : "Sign Out"}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </header>

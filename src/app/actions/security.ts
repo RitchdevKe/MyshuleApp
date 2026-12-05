@@ -1,10 +1,10 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getSecurityOverview() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const authConfig = await getAuthConfig();
   const policiesConfig = await getPoliciesConfig();
   
@@ -31,6 +31,7 @@ export async function getSecurityOverview() {
 }
 
 async function getConfigValue(name: string, defaultValue: boolean): Promise<boolean> {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -39,6 +40,7 @@ async function getConfigValue(name: string, defaultValue: boolean): Promise<bool
 }
 
 async function setConfigValue(name: string, value: boolean) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -95,6 +97,7 @@ export async function savePoliciesConfig(config: any) {
 }
 
 export async function getRecentSessions() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const logs = await prisma.auditLog.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { createdAt: "desc" },
@@ -105,6 +108,7 @@ export async function getRecentSessions() {
 }
 
 export async function getPrivacyRequests() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const requests = await prisma.accessRequest.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     include: { user: true },
@@ -125,6 +129,7 @@ export async function handlePrivacyRequest(id: string, action: string) {
 }
 
 export async function getSecurityAuditLogs() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return prisma.auditLog.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     include: { user: true },

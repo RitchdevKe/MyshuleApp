@@ -1,14 +1,13 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   FileText, ClipboardList, CheckCircle, Upload,
-  Search, Filter, Plus, Download, BarChart3,
+  Search, Plus, Download,
   Users, TrendingUp, Clock, HeartPulse, LogOut
 } from "lucide-react";
-import { getApplications } from "@/app/actions/applications";
-import { getStudentsDirectory } from "@/app/actions/students";
+import { getApplications, getAdmissionsSummary } from "@/app/actions/applications";
 
 const tabs = [
   { name: "Admissions",    href: "/dashboard/registration/admissions/admissions",   icon: ClipboardList, desc: "Pipeline & review board" },
@@ -22,7 +21,10 @@ const tabs = [
 
 export default function WorkspaceLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [exporting, setExporting] = useState(false);
+
   const [stats, setStats] = useState([
     { label: "Total Applications", value: "...",  icon: FileText,   color: "bg-primary-900 text-white",     sub: "Loading..." },
     { label: "Pending Review",     value: "...",  icon: Clock,      color: "bg-secondary-500 text-white",   sub: "Loading..." },
@@ -33,31 +35,51 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     async function fetchStats() {
       try {
-        const [applications, students] = await Promise.all([
-          getApplications(),
-          getStudentsDirectory()
-        ]);
-
-        const appsData = applications.data || [];
-        const studentsData = students.data || [];
-
-        const totalApps = appsData.length;
-        const pendingReview = appsData.filter((a: any) => a.stage === 'REVIEW').length;
-        const admitted = appsData.filter((a: any) => a.stage === 'ADMITTED').length;
-        const enrolled = studentsData.length;
-
+        const res = await getAdmissionsSummary();
+        if (!res.success || !res.data) throw new Error(res.error);
+        const d = res.data;
         setStats([
-          { label: "Total Applications", value: totalApps.toString(), icon: FileText, color: "bg-primary-900 text-white", sub: "All time" },
-          { label: "Pending Review", value: pendingReview.toString(), icon: Clock, color: "bg-secondary-500 text-white", sub: "Needs attention" },
-          { label: "Admitted", value: admitted.toString(), icon: CheckCircle, color: "bg-emerald-600 text-white", sub: "Term 2 intakes" },
-          { label: "Enrolled", value: enrolled.toString(), icon: Users, color: "bg-indigo-600 text-white", sub: "Fully onboarded" },
+          { label: "Total Applications", value: d.total.toString(), icon: FileText, color: "bg-primary-900 text-white", sub: "All time" },
+          { label: "Pending Review", value: d.pending.toString(), icon: Clock, color: "bg-secondary-500 text-white", sub: "Applied, review & interview" },
+          { label: "Admitted", value: d.admitted.toString(), icon: CheckCircle, color: "bg-emerald-600 text-white", sub: `${d.admittedThisYear} this year (${d.year})` },
+          { label: "Enrolled", value: d.enrolled.toString(), icon: Users, color: "bg-indigo-600 text-white", sub: "Active students" },
         ]);
       } catch (err) {
         console.error("Failed to load stats", err);
       }
     }
     fetchStats();
-  }, []);
+    // Pages fire this after creating, moving or deleting an application.
+    window.addEventListener("admissions:changed", fetchStats);
+    return () => window.removeEventListener("admissions:changed", fetchStats);
+  }, [pathname]);
+
+  // Header search opens the Applications list filtered by the query.
+  const submitSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    router.push(`/dashboard/registration/admissions/applications${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+  };
+
+  const exportApplications = async () => {
+    setExporting(true);
+    const res = await getApplications();
+    setExporting(false);
+    if (!res.success) { alert(res.error || "Export failed."); return; }
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [
+      ["Application No", "Student", "Grade", "Parent", "Phone", "Email", "Stage", "Applied On"],
+      ...res.data.map((a: any) => [
+        a.admissionNumber, a.studentName, a.grade, a.parentName, a.parentPhone, a.parentEmail || "",
+        a.stage, new Date(a.createdAt).toISOString().slice(0, 10),
+      ]),
+    ];
+    const blob = new Blob([rows.map(r => r.map(esc).join(",")).join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = "applications.csv"; link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-12 pt-2">
@@ -84,19 +106,19 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
 
           {/* Toolbar */}
           <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-            <div className="relative">
+            <form role="search" onSubmit={submitSearch} className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40" />
               <input
-                type="text"
+                type="search"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                aria-label="Search applications"
                 placeholder="Search applications..."
                 className="pl-9 pr-4 py-2.5 text-sm font-semibold bg-white/10 border border-white/20 rounded-xl focus:outline-none focus:ring-2 focus:ring-secondary-400 text-white placeholder:text-white/40 backdrop-blur-md transition-all w-52"
               />
-            </div>
-            <button className="flex items-center gap-2 px-3 py-2.5 text-sm font-bold text-white bg-white/10 border border-white/20 rounded-xl hover:bg-white/20 transition-colors backdrop-blur-md">
-              <Filter className="w-4 h-4" /> Filter
-            </button>
-            <button className="flex items-center gap-2 px-3 py-2.5 text-sm font-bold text-white bg-white/10 border border-white/20 rounded-xl hover:bg-white/20 transition-colors">
-              <Download className="w-4 h-4" /> Export
+            </form>
+            <button onClick={exportApplications} disabled={exporting} aria-label="Export applications as CSV" className="flex items-center gap-2 px-3 py-2.5 text-sm font-bold text-white bg-white/10 border border-white/20 rounded-xl hover:bg-white/20 transition-colors disabled:opacity-60">
+              <Download className="w-4 h-4" /> {exporting ? "Exporting..." : "Export"}
             </button>
             <Link href="/dashboard/registration/admissions/applications/new" className="flex items-center gap-2 px-4 py-2.5 text-sm font-black text-primary-900 bg-secondary-400 hover:bg-secondary-300 rounded-xl transition-all shadow-lg shadow-secondary-500/30 hover:-translate-y-0.5">
               <Plus className="w-4 h-4" /> New Application

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { useSchoolLevel } from "@/contexts/SchoolLevelContext";
+import { performLogout } from "@/lib/auth-client";
 
 const LEVEL_COLORS: Record<string, string> = {
   "All":         "bg-secondary-500/20 text-secondary-300 border-secondary-500/30",
@@ -44,6 +45,7 @@ const Sidebar = ({
   const { schoolLevel, setSchoolLevel } = useSchoolLevel();
   
   const [expandedMenu, setExpandedMenu] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   // Automatically expand if a child is active
   useEffect(() => {
@@ -331,17 +333,15 @@ const Sidebar = ({
               </span>
             </div>
           </div>
-          <button 
+          <button
+            type="button"
+            disabled={isLoggingOut}
             onClick={async () => {
-              try {
-                await fetch('/api/auth/logout', { method: 'POST' });
-              } catch (e) {
-                console.error(e);
-              }
-              window.location.href = '/login';
+              setIsLoggingOut(true);
+              await performLogout("/login");
             }}
             title="Log Out"
-            className="p-1.5 rounded-lg text-white/60 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+            className="p-1.5 rounded-lg text-white/60 hover:text-rose-400 hover:bg-rose-500/10 transition-colors disabled:opacity-50"
           >
             <LogOut className="w-4 h-4" />
           </button>

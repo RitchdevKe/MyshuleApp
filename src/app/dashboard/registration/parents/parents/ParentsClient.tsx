@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import React, { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Search, Plus, MoreHorizontal, Eye, Mail, Phone,
   MessageSquare, ChevronLeft, ChevronRight, Link2,
@@ -23,7 +24,7 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
   const router = useRouter();
   const [search, setSearch]   = useState("");
   const [statusF, setStatusF] = useState("All");
-  
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingParent, setEditingParent] = useState<any>(null);
   const [formData, setFormData] = useState({
@@ -35,6 +36,10 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
     status: "Active"
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
 
   const formattedParents = initialParents.map(p => ({
     id: p.id,
@@ -43,7 +48,7 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
     lastName: p.lastName,
     initials: `${p.firstName?.[0] || ''}${p.lastName?.[0] || ''}`.toUpperCase(),
     phone: p.phonePrimary,
-    email: p.user?.email || "N/A",
+    email: p.user?.email || "",
     students: p.students?.map((s: any) => `${s.student?.firstName} ${s.student?.lastName}`) || [],
     relation: p.students?.[0]?.relationship || "Parent",
     status: p.user?.status === "ACTIVE" ? "Active" : "Archived",
@@ -53,7 +58,8 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
   }));
 
   const filtered = formattedParents.filter(p => {
-    const matchSearch = !search || p.name.toLowerCase().includes(search.toLowerCase()) || p.id.toLowerCase().includes(search.toLowerCase()) || p.phone.includes(search);
+    const q = search.trim().toLowerCase();
+    const matchSearch = !q || p.name.toLowerCase().includes(q) || p.phone.includes(q) || p.email.toLowerCase().includes(q) || p.students.some((n: string) => n.toLowerCase().includes(q));
     const matchStatus = statusF === "All" || p.status === statusF;
     return matchSearch && matchStatus;
   });
@@ -64,7 +70,7 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
       setFormData({
         firstName: parent.firstName,
         lastName: parent.lastName,
-        email: parent.email !== "N/A" ? parent.email : "",
+        email: parent.email,
         phonePrimary: parent.phone,
         nationalIdNumber: parent.nationalIdNumber,
         status: parent.status
@@ -80,38 +86,41 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
         status: "Active"
       });
     }
+    setFormError("");
     setIsModalOpen(true);
   };
+
+  // The "Add Parent" button in the Parents header links here with ?new=1.
+  const searchParams = useSearchParams();
+  const wantsNew = searchParams.get("new") === "1";
+  useEffect(() => {
+    if (wantsNew) {
+      handleOpenModal();
+      // Clean the URL without a navigation (which would reset the open modal).
+      window.history.replaceState(null, "", "/dashboard/registration/parents/parents");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsNew]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
-    try {
-      if (editingParent) {
-        await updateParent(editingParent.id, formData);
-      } else {
-        await addParent(formData);
-      }
-      setIsModalOpen(false);
-      router.refresh();
-    } catch (error) {
-      console.error(error);
-      alert("Failed to save parent");
-    } finally {
-      setIsSubmitting(false);
-    }
+    setFormError("");
+    const res = editingParent ? await updateParent(editingParent.id, formData) : await addParent(formData);
+    setIsSubmitting(false);
+    if (!res.success) { setFormError(res.error || "Failed to save parent."); return; }
+    setIsModalOpen(false);
+    flash(editingParent ? "Parent updated." : "Parent added.");
+    router.refresh();
   };
 
-  const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this parent?")) {
-      try {
-        await deleteParent(id);
-        router.refresh();
-      } catch (error) {
-        console.error(error);
-        alert("Failed to delete parent");
-      }
-    }
+  const handleDelete = async (p: any) => {
+    if (!confirm(`Delete ${p.name}?`)) return;
+    const res = await deleteParent(p.id);
+    if (!res.success) { setError(res.error || "Failed to delete parent."); return; }
+    setError("");
+    flash(`${p.name} deleted.`);
+    router.refresh();
   };
 
   return (
@@ -153,9 +162,9 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
             </div>
           </div>
           <div className="flex gap-2">
-            <button className="flex items-center gap-2 px-3 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-sm">
-              <Mail className="w-4 h-4" /> Bulk Email
-            </button>
+            <Link href="/dashboard/registration/parents/communication" className="flex items-center gap-2 px-3 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-sm">
+              <Mail className="w-4 h-4" /> Message Parents
+            </Link>
             <button onClick={() => handleOpenModal()} className="flex items-center gap-2 px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-md shadow-primary-900/20 hover:-translate-y-0.5 transition-all">
               <Plus className="w-4 h-4" /> Add Parent
             </button>
@@ -163,6 +172,11 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
         </div>
 
         <div className="overflow-x-auto">
+        {(error || notice) && (
+          <div role={error ? "alert" : "status"} className={`mx-5 my-3 px-4 py-2.5 rounded-xl text-sm font-bold border ${error ? "bg-red-50 text-red-700 border-red-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+            {error || notice}
+          </div>
+        )}
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="bg-gradient-to-r from-primary-900 to-primary-800 text-white">
@@ -225,10 +239,10 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button onClick={() => handleOpenModal(p)} className="p-1.5 text-primary-600 bg-primary-50 hover:bg-primary-100 border border-primary-100 rounded-lg" title="Edit">
+                      <button onClick={() => handleOpenModal(p)} aria-label={`Edit ${p.name}`} className="p-1.5 text-primary-600 bg-primary-50 hover:bg-primary-100 border border-primary-100 rounded-lg" title="Edit">
                         <Edit className="w-3.5 h-3.5" />
                       </button>
-                      <button onClick={() => handleDelete(p.id)} className="p-1.5 text-red-600 bg-red-50 hover:bg-red-100 border border-red-100 rounded-lg" title="Delete">
+                      <button onClick={() => handleDelete(p)} aria-label={`Delete ${p.name}`} className="p-1.5 text-red-600 bg-red-50 hover:bg-red-100 border border-red-100 rounded-lg" title="Delete">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -263,11 +277,12 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
           <div className="bg-white rounded-3xl shadow-xl w-full max-w-md overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <h3 className="text-lg font-black text-slate-800">{editingParent ? 'Edit Parent' : 'Add Parent'}</h3>
-              <button onClick={() => setIsModalOpen(false)} className="p-2 text-slate-400 hover:bg-slate-100 rounded-xl">
+              <button onClick={() => setIsModalOpen(false)} aria-label="Close" className="p-2 text-slate-400 hover:bg-slate-100 rounded-xl">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                {formError && <p role="alert" className="text-sm font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">{formError}</p>}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-600">First Name *</label>
@@ -279,8 +294,8 @@ export default function ParentsClient({ initialParents }: { initialParents: any[
                 </div>
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-600">Email *</label>
-                <input required type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-400" />
+                <label className="text-xs font-bold text-slate-600">Email (optional)</label>
+                <input type="email" placeholder="Optional" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-400" />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-600">Phone *</label>

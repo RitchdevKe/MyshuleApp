@@ -2,50 +2,86 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
+
+const SUBJECT_PATHS = [
+  "/dashboard/settings/academic/subjects",
+  "/dashboard/academics/curriculum/learning-areas",
+  "/dashboard/academics/curriculum/subjects",
+];
+
+function revalidateSubjects() {
+  for (const p of SUBJECT_PATHS) revalidatePath(p);
+}
+
+function cleanSubject(data: { name: string; code: string; isCoreSubject: boolean }) {
+  return {
+    name: String(data.name || "").trim(),
+    code: String(data.code || "").trim().toUpperCase(),
+    isCoreSubject: !!data.isCoreSubject,
+  };
+}
 
 export async function getSubjects() {
+  const tenantId = await requireTenantId();
   return await prisma.subject.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    orderBy: { name: 'asc' }
+    where: { tenantId },
+    orderBy: { name: "asc" },
+    include: { _count: { select: { examResults: true, allocations: true } } },
   });
 }
 
 export async function createSubject(data: { name: string; code: string; isCoreSubject: boolean }) {
-  const result = await prisma.subject.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      name: data.name,
-      code: data.code.toUpperCase(),
-      isCoreSubject: data.isCoreSubject,
-    }
-  });
-  revalidatePath("/dashboard/settings/academic/subjects");
-  revalidatePath("/dashboard/academics/curriculum/learning-areas");
-  revalidatePath("/dashboard/academics/curriculum/subjects");
-  return { success: true, id: result.id };
+  try {
+    const tenantId = await requireTenantId();
+    const clean = cleanSubject(data);
+    if (!clean.name || !clean.code) return { success: false, error: "Subject name and code are required." };
+    const result = await prisma.subject.create({ data: { tenantId, ...clean } });
+    revalidateSubjects();
+    return { success: true, id: result.id };
+  } catch (error: any) {
+    if (error?.code === "P2002") return { success: false, error: "A subject with that code already exists." };
+    console.error("createSubject error:", error);
+    return { success: false, error: "Failed to create subject." };
+  }
 }
 
 export async function updateSubject(id: string, data: { name: string; code: string; isCoreSubject: boolean }) {
-  await prisma.subject.update({
-    where: { id },
-    data: {
-      name: data.name,
-      code: data.code.toUpperCase(),
-      isCoreSubject: data.isCoreSubject,
-    }
-  });
-  revalidatePath("/dashboard/settings/academic/subjects");
-  revalidatePath("/dashboard/academics/curriculum/learning-areas");
-  revalidatePath("/dashboard/academics/curriculum/subjects");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const clean = cleanSubject(data);
+    if (!clean.name || !clean.code) return { success: false, error: "Subject name and code are required." };
+    const res = await prisma.subject.updateMany({ where: { id, tenantId }, data: clean });
+    if (res.count === 0) return { success: false, error: "Subject not found." };
+    revalidateSubjects();
+    return { success: true };
+  } catch (error: any) {
+    if (error?.code === "P2002") return { success: false, error: "A subject with that code already exists." };
+    console.error("updateSubject error:", error);
+    return { success: false, error: "Failed to update subject." };
+  }
 }
 
 export async function deleteSubject(id: string) {
-  await prisma.subject.delete({
-    where: { id }
-  });
-  revalidatePath("/dashboard/settings/academic/subjects");
-  revalidatePath("/dashboard/academics/curriculum/learning-areas");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const subject = await prisma.subject.findFirst({
+      where: { id, tenantId },
+      include: { _count: { select: { examResults: true, allocations: true } } },
+    });
+    if (!subject) return { success: false, error: "Subject not found." };
+    const c = subject._count;
+    if (c.examResults || c.allocations) {
+      return {
+        success: false,
+        error: `Cannot delete ${subject.name}: it has ${c.examResults} exam result(s) and ${c.allocations} teacher allocation(s). Deleting it would erase those records.`,
+      };
+    }
+    await prisma.subject.delete({ where: { id: subject.id } });
+    revalidateSubjects();
+    return { success: true };
+  } catch (error: any) {
+    console.error("deleteSubject error:", error);
+    return { success: false, error: "Failed to delete subject." };
+  }
 }

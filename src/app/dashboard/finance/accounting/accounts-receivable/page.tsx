@@ -1,10 +1,11 @@
 import React from "react";
 import { Plus, Search, Filter, MoreHorizontal, FileText, Send } from "lucide-react";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 import { createInvoice } from "./actions";
 
 export default async function AccountsReceivablePage() {
-  const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+  const DEFAULT_TENANT_ID = await requireTenantId();
 
   // Fetch real invoices
   const invoicesData = await prisma.invoice.findMany({

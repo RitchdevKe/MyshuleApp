@@ -2,11 +2,10 @@ import React from "react";
 import prisma from "@/lib/prisma";
 import { getAcademicYears } from "@/app/actions/academic";
 import CalendarClient from "./CalendarClient";
-
-// TODO: Replace with real tenant ID from auth context
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2"; 
+import { requireTenantId } from "@/lib/tenant"; 
 
 export default async function CalendarPage() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const academicYears = await getAcademicYears();
 
   // Ensuring top summary card can show real data by utilizing prisma if extra stats are needed

@@ -2,30 +2,34 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function deleteDocumentTemplate(id: string) {
-  await prisma.documentTemplate.delete({
-    where: { id }
-  });
-  revalidatePath("/dashboard/settings/academic/documents");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const res = await prisma.documentTemplate.deleteMany({ where: { id, tenantId } });
+    if (res.count === 0) return { success: false, error: "Template not found." };
+    revalidatePath("/dashboard/settings/academic/documents");
+    return { success: true };
+  } catch (error: any) {
+    console.error("deleteDocumentTemplate error:", error);
+    return { success: false, error: "Failed to delete template." };
+  }
 }
 
-export async function setDefaultDocumentTemplate(id: string, type: string) {
-  // Unset previous defaults for this type
-  await prisma.documentTemplate.updateMany({
-    where: { tenantId: DEFAULT_TENANT_ID, type: type as any },
-    data: { isDefault: false }
-  });
-
-  // Set the new default
-  await prisma.documentTemplate.update({
-    where: { id },
-    data: { isDefault: true }
-  });
-
-  revalidatePath("/dashboard/settings/academic/documents");
-  return { success: true };
+export async function setDefaultDocumentTemplate(id: string, _type?: string) {
+  try {
+    const tenantId = await requireTenantId();
+    const template = await prisma.documentTemplate.findFirst({ where: { id, tenantId } });
+    if (!template) return { success: false, error: "Template not found." };
+    await prisma.$transaction([
+      prisma.documentTemplate.updateMany({ where: { tenantId, type: template.type }, data: { isDefault: false } }),
+      prisma.documentTemplate.update({ where: { id: template.id }, data: { isDefault: true } }),
+    ]);
+    revalidatePath("/dashboard/settings/academic/documents");
+    return { success: true };
+  } catch (error: any) {
+    console.error("setDefaultDocumentTemplate error:", error);
+    return { success: false, error: "Failed to set default template." };
+  }
 }

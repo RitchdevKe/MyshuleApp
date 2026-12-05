@@ -1,8 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 /**
  * Fetches real data from the DB for the lesson-planning dashboard top cards.
@@ -10,6 +9,7 @@ const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
  * But staff counts, subject allocations, subjects, and classes are real.
  */
 export async function getLessonPlanningOverview() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const [
     teachingStaffCount,
     allocations,

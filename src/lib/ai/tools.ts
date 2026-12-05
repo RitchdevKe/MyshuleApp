@@ -1,169 +1,405 @@
-import { z } from "zod";
-import prisma from "@/lib/prisma";
+import type { Schema } from "@google/generative-ai";
+import { SchemaType } from "@google/generative-ai";
+import { ApiContext, ApiQueryParams, normalizeLevel } from "@/lib/api/context";
+import { executeRegistryEndpoint, getApiCatalog } from "@/lib/api/registry";
 
-// Defines the structure of a tool in our registry
-export type AITool = {
-  name: string;
+export type AIToolContext = Omit<ApiContext, "level"> & {
+  level?: string | null;
+};
+
+type ToolParamSchema = {
+  type: SchemaType.STRING | SchemaType.NUMBER | SchemaType.BOOLEAN | SchemaType.OBJECT;
   description: string;
-  requiredPermission: string;
-  schema: z.ZodObject<any, any, any>;
-  execute: (args: any, context: AIContext) => Promise<any>;
+  enum?: string[];
+  properties?: Record<string, Schema>;
 };
 
-export type AIContext = {
-  tenantId: string;
-  userId: string;
+export type AIToolDefinition = {
+  name: string;
+  label: string;
+  description: string;
+  parameters: {
+    properties: Record<string, ToolParamSchema>;
+    required: string[];
+  };
+  execute: (args: Record<string, any>, ctx: ApiContext) => Promise<any>;
 };
 
-// Tool: Search Students
-export const searchStudentTool: AITool = {
-  name: "search_students",
-  description: "Search for students by name or admission number in the school.",
-  requiredPermission: "students.view", // Reusing standard permissions
-  schema: z.object({
-    query: z.string().describe("The name or admission number of the student"),
-  }),
-  execute: async ({ query }, { tenantId }) => {
-    const students = await prisma.student.findMany({
-      where: {
-        tenantId,
-        OR: [
-          { firstName: { contains: query, mode: "insensitive" } },
-          { lastName: { contains: query, mode: "insensitive" } },
-          { admissionNumber: { contains: query, mode: "insensitive" } },
-        ],
-      },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        admissionNumber: true,
-        status: true,
-        enrollments: {
-          select: {
-            class: { select: { name: true } },
-            stream: { select: { name: true } },
-          },
+async function runRegistry(
+  module: string,
+  submodule: string,
+  feature: string,
+  params: ApiQueryParams,
+  ctx: ApiContext
+) {
+  const res = await executeRegistryEndpoint(module, submodule, feature, params, ctx);
+  if (!res) {
+    return { error: `API endpoint ${module}/${submodule}/${feature} not found.` };
+  }
+  return res.data;
+}
+
+export const AI_TOOL_DEFINITIONS: AIToolDefinition[] = [
+  {
+    name: "get_daily_brief",
+    label: "Daily Brief",
+    description:
+      "Get the real-time school Daily Brief: today's attendance, fee collections & arrears, students who visited the clinic recently, open discipline incidents, staff on leave, pending admissions, and alerts.",
+    parameters: {
+      properties: {
+        level: {
+          type: SchemaType.STRING,
+          description: "Optional school level filter: ALL, PRE_PRIMARY, PRIMARY, JUNIOR, SENIOR",
         },
       },
-      take: 5,
-    });
-    
-    return students.map(s => ({
-      id: s.id,
-      name: `${s.firstName} ${s.lastName}`,
-      admissionNumber: s.admissionNumber,
-      status: s.status,
-      class: s.enrollments[0]?.class?.name || "Unassigned",
-      stream: s.enrollments[0]?.stream?.name || "Unassigned",
-    }));
+      required: [],
+    },
+    execute: (args, ctx) => runRegistry("dashboard", "daily-brief", "latest", args, ctx),
   },
-};
-
-// Tool: Get Fee Balance
-export const getFeeBalanceTool: AITool = {
-  name: "get_fee_balance",
-  description: "Retrieve the outstanding fee balance for a specific student.",
-  requiredPermission: "finance.view",
-  schema: z.object({
-    studentId: z.string().describe("The internal ID of the student (not admission number)"),
-  }),
-  execute: async ({ studentId }, { tenantId }) => {
-    // Wait for Prisma to generate the correct client... Let's safely query Invoices
-    const invoices = await prisma.invoice.findMany({
-      where: {
-        tenantId,
-        studentId,
-        status: { in: ["UNPAID", "PARTIALLY_PAID"] },
+  {
+    name: "get_attendance_report",
+    label: "Attendance",
+    description:
+      "Get student attendance counts (present, absent, late, excused), attendance rate, class breakdown, and list of absentees for today or a date; or pass 'student' to check one student's attendance history.",
+    parameters: {
+      properties: {
+        date: {
+          type: SchemaType.STRING,
+          description: "Optional ISO date (YYYY-MM-DD). Defaults to today.",
+        },
+        class: {
+          type: SchemaType.STRING,
+          description: "Optional class name filter, e.g. 'Grade 4' or 'Form 2'.",
+        },
+        stream: {
+          type: SchemaType.STRING,
+          description: "Optional stream name filter, e.g. 'East'.",
+        },
+        student: {
+          type: SchemaType.STRING,
+          description: "Optional student name or admission number to check an individual student's attendance history.",
+        },
+        days: {
+          type: SchemaType.NUMBER,
+          description: "Lookback days when querying an individual student's attendance history (default 30).",
+        },
+        level: {
+          type: SchemaType.STRING,
+          description: "Optional school level filter: ALL, PRE_PRIMARY, PRIMARY, JUNIOR, SENIOR.",
+        },
       },
-      select: {
-        amount: true,
-        paidAmount: true,
-        dueDate: true,
-      },
-    });
-
-    const totalDue = invoices.reduce((sum, inv) => sum + (inv.amount - inv.paidAmount), 0);
-    
-    return {
-      studentId,
-      outstandingBalance: totalDue,
-      invoiceCount: invoices.length,
-      currency: "KES"
-    };
+      required: [],
+    },
+    execute: (args, ctx) => {
+      if (args.student) {
+        return runRegistry("student-life", "attendance", "student-history", args, ctx);
+      }
+      return runRegistry("student-life", "attendance", "daily", args, ctx);
+    },
   },
-};
-
-// Tool: Get Today's Attendance Summary
-export const getTodayAttendanceSummaryTool: AITool = {
-  name: "get_today_attendance_summary",
-  description: "Get a summary of student attendance for today.",
-  requiredPermission: "attendance.view",
-  schema: z.object({}),
-  execute: async ({}, { tenantId }) => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const registers = await prisma.attendanceRegister.findMany({
-      where: {
-        tenantId,
-        date: { gte: today },
+  {
+    name: "check_student_fee_clearance",
+    label: "Fee Clearance",
+    description:
+      "Check whether a specific student has cleared school fees by their name or admission number in a single call. Returns clearance status (CLEARED, PARTIALLY_PAID, UNPAID), total billed, paid, balance due, overdue invoices, and recent payments.",
+    parameters: {
+      properties: {
+        student: {
+          type: SchemaType.STRING,
+          description: "The student's full name, partial name, or admission number.",
+        },
+        term: {
+          type: SchemaType.STRING,
+          description: "Optional academic term name filter, e.g. 'Term 1'.",
+        },
       },
-      include: {
-        records: {
-          select: { status: true },
-        }
-      },
-    });
-
-    let totalRecords = 0;
-    const summary: Record<string, number> = {};
-    
-    registers.forEach(reg => {
-      reg.records.forEach(rec => {
-        summary[rec.status] = (summary[rec.status] || 0) + 1;
-        totalRecords++;
-      });
-    });
-
-    return {
-      date: today.toISOString().split("T")[0],
-      totalRecords,
-      summary,
-    };
+      required: ["student"],
+    },
+    execute: (args, ctx) => runRegistry("finance", "fees-billing", "student-clearance", args, ctx),
   },
-};
-
-// Tool: Get Financial Summary
-export const getFinancialSummaryTool: AITool = {
-  name: "get_financial_summary",
-  description: "Get a high-level summary of school finances, including total revenue, pending invoices, and expenses.",
-  requiredPermission: "finance.view",
-  schema: z.object({}),
-  execute: async ({}, { tenantId }) => {
-    try {
-      const invoices = await prisma.invoice.aggregate({
-        where: { tenantId },
-        _sum: { amount: true, balance: true, paidAmount: true },
-      });
-      return {
-        totalInvoiced: invoices._sum.amount || 0,
-        totalPaid: invoices._sum.paidAmount || 0,
-        totalPendingBalance: invoices._sum.balance || 0,
-        currency: "KES"
+  {
+    name: "get_sick_students_clinic",
+    label: "Clinic & Health",
+    description:
+      "Check which students have been sick or visited the school clinic lately and why (reasons, diagnoses, treatments, repeat visitors, known allergies/conditions). Can also inspect medical records or clinic medicine stock.",
+    parameters: {
+      properties: {
+        days: {
+          type: SchemaType.NUMBER,
+          description: "Number of past days to check clinic visits (default 30).",
+        },
+        student: {
+          type: SchemaType.STRING,
+          description: "Optional student name or admission number.",
+        },
+        includeMedicalRecords: {
+          type: SchemaType.BOOLEAN,
+          description: "Set true to also fetch general medical records / allergies.",
+        },
+        level: {
+          type: SchemaType.STRING,
+          description: "Optional school level filter.",
+        },
+      },
+      required: [],
+    },
+    execute: async (args, ctx) => {
+      const visits = await runRegistry("operations", "health", "clinic-visits", args, ctx);
+      if (args.includeMedicalRecords) {
+        const records = await runRegistry("operations", "health", "medical-records", args, ctx);
+        return { clinicVisits: visits, medicalRecords: records };
+      }
+      return visits;
+    },
+  },
+  {
+    name: "get_student_360",
+    label: "Student Profile",
+    description:
+      "Get a complete 360-degree profile for a student by name or admission number: class/stream, guardian contact details, fee balance, 30-day attendance rate, latest exam grades, clinic visits, discipline incidents, boarding, and transport.",
+    parameters: {
+      properties: {
+        student: {
+          type: SchemaType.STRING,
+          description: "Student's name or admission number.",
+        },
+      },
+      required: ["student"],
+    },
+    execute: (args, ctx) => runRegistry("registration", "admissions", "student-360", args, ctx),
+  },
+  {
+    name: "get_financial_overview",
+    label: "Finance",
+    description:
+      "Get school financial summary (total invoiced, collected, outstanding balance, collection rate, today's payments), top fee debtors, recent payments, budgets, or fee structures.",
+    parameters: {
+      properties: {
+        view: {
+          type: SchemaType.STRING,
+          description: "Which finance view to fetch: summary, debtors, payments, fee-structures, budgets, banking.",
+          enum: ["summary", "debtors", "payments", "fee-structures", "budgets", "banking"],
+        },
+        class: {
+          type: SchemaType.STRING,
+          description: "Optional class filter for debtors or fee structures.",
+        },
+        days: {
+          type: SchemaType.NUMBER,
+          description: "Lookback days for recent payments (default 7).",
+        },
+        level: {
+          type: SchemaType.STRING,
+          description: "Optional school level filter.",
+        },
+      },
+      required: [],
+    },
+    execute: (args, ctx) => {
+      const view = (args.view || "summary").toLowerCase();
+      if (view === "debtors") return runRegistry("finance", "fees-billing", "debtors", args, ctx);
+      if (view === "payments") return runRegistry("finance", "collections", "payments", args, ctx);
+      if (view === "fee-structures") return runRegistry("finance", "fees-billing", "fee-structures", args, ctx);
+      if (view === "budgets") return runRegistry("finance", "budget-planning", "budgets", args, ctx);
+      if (view === "banking") return runRegistry("finance", "banking-cash", "accounts", args, ctx);
+      return runRegistry("finance", "overview", "summary", args, ctx);
+    },
+  },
+  {
+    name: "get_academic_performance",
+    label: "Academics",
+    description:
+      "Get exam results, grades, report card summaries, and subject averages filtered by student name, class, subject, exam name, or school level.",
+    parameters: {
+      properties: {
+        student: { type: SchemaType.STRING, description: "Optional student name or admission number." },
+        class: { type: SchemaType.STRING, description: "Optional class name." },
+        subject: { type: SchemaType.STRING, description: "Optional subject name." },
+        exam: { type: SchemaType.STRING, description: "Optional exam name." },
+        level: { type: SchemaType.STRING, description: "Optional school level filter." },
+      },
+      required: [],
+    },
+    execute: (args, ctx) => runRegistry("academics", "assessment", "results", args, ctx),
+  },
+  {
+    name: "get_staff_and_leave",
+    label: "HR & Staff",
+    description:
+      "Get staff/teacher directory, who is currently on leave, pending leave requests, or recent payroll totals.",
+    parameters: {
+      properties: {
+        focus: {
+          type: SchemaType.STRING,
+          description: "Focus area: leave, directory, payroll, recruitment, performance, welfare.",
+          enum: ["leave", "directory", "payroll", "recruitment", "performance", "welfare"],
+        },
+        query: {
+          type: SchemaType.STRING,
+          description: "Optional staff name, job title, or employee number.",
+        },
+        department: {
+          type: SchemaType.STRING,
+          description: "Optional department: ACADEMICS, ADMINISTRATION, TRANSPORT, KITCHEN, SUPPORT.",
+        },
+      },
+      required: [],
+    },
+    execute: (args, ctx) => {
+      const focus = (args.focus || "leave").toLowerCase();
+      if (focus === "directory") return runRegistry("human-resources", "employees", "directory", args, ctx);
+      if (focus === "payroll") return runRegistry("human-resources", "payroll", "summary", args, ctx);
+      if (focus === "recruitment") return runRegistry("human-resources", "recruitment", "openings", args, ctx);
+      if (focus === "performance") return runRegistry("human-resources", "performance", "appraisals", args, ctx);
+      if (focus === "welfare") return runRegistry("human-resources", "welfare", "grievances-disciplinary", args, ctx);
+      return runRegistry("human-resources", "attendance-leave", "leave-requests", args, ctx);
+    },
+  },
+  {
+    name: "get_operations_snapshot",
+    label: "Operations",
+    description:
+      "Query school operations modules: hostel occupancy, transport routes/fleet, library overdue/issued books, catering menu/meals, inventory low-stock, procurement orders, assets/maintenance, or clinic medicine inventory.",
+    parameters: {
+      properties: {
+        area: {
+          type: SchemaType.STRING,
+          description: "Operations area to check.",
+          enum: [
+            "hostel",
+            "transport",
+            "library",
+            "catering",
+            "inventory",
+            "procurement",
+            "assets",
+            "clinic-inventory",
+          ],
+        },
+        day: {
+          type: SchemaType.STRING,
+          description: "Optional day of week for catering menu (MONDAY..SUNDAY).",
+        },
+      },
+      required: ["area"],
+    },
+    execute: async (args, ctx) => {
+      const map: Record<string, [string, string]> = {
+        hostel: ["hostel", "occupancy"],
+        transport: ["transport", "routes-fleet"],
+        library: ["library", "circulation"],
+        catering: ["catering", "menu-meals"],
+        inventory: ["inventory", "stock"],
+        procurement: ["procurement", "orders"],
+        assets: ["assets", "facilities-maintenance"],
+        "clinic-inventory": ["health", "clinic-inventory"],
       };
-    } catch(e) {
-      return { error: "Could not fetch finances. Might not be implemented in db yet." };
-    }
+      const target = map[String(args.area).toLowerCase()];
+      if (!target) return { error: `Unknown operations area: ${args.area}` };
+      return runRegistry("operations", target[0], target[1], args, ctx);
+    },
   },
-};
+  {
+    name: "search_school_directory",
+    label: "Directory Search",
+    description:
+      "Search quickly across students, staff, parents, classes, and invoices by name, phone, admission number, or invoice number.",
+    parameters: {
+      properties: {
+        query: { type: SchemaType.STRING, description: "Search term (name, phone, admission/invoice number)." },
+        level: { type: SchemaType.STRING, description: "Optional school level filter." },
+      },
+      required: ["query"],
+    },
+    execute: (args, ctx) => runRegistry("dashboard", "quick-search", "global", args, ctx),
+  },
+  {
+    name: "query_school_api",
+    label: "School API",
+    description:
+      "Universal router to query ANY registered level > module > submodule > feature endpoint across dashboard, registration, academics, student-life, finance, operations, human-resources, communication, reports, and administration. Pass module='catalog' to inspect all endpoints.",
+    parameters: {
+      properties: {
+        module: {
+          type: SchemaType.STRING,
+          description:
+            "Module name (dashboard, registration, academics, student-life, finance, operations, human-resources, communication, reports, administration, or 'catalog').",
+        },
+        submodule: {
+          type: SchemaType.STRING,
+          description: "Submodule name, e.g. 'discipline-welfare', 'admissions', 'announcements', 'anomalies'.",
+        },
+        feature: {
+          type: SchemaType.STRING,
+          description: "Feature name, e.g. 'incidents', 'applications', 'recent', 'alerts'.",
+        },
+        level: {
+          type: SchemaType.STRING,
+          description: "Optional school level filter: ALL, PRE_PRIMARY, PRIMARY, JUNIOR, SENIOR.",
+        },
+        filters: {
+          type: SchemaType.OBJECT,
+          description: "Optional key-value query parameters such as { student, class, date, days, status, limit }.",
+          properties: {},
+        },
+      },
+      required: ["module"],
+    },
+    execute: async (args, ctx) => {
+      if (String(args.module).toLowerCase() === "catalog") {
+        return getApiCatalog();
+      }
+      if (!args.submodule || !args.feature) {
+        return {
+          error: "Provide submodule and feature along with module, or use module='catalog' to list endpoints.",
+        };
+      }
+      const params: ApiQueryParams = {
+        ...(args.filters || {}),
+        ...(args.level ? { level: args.level } : {}),
+      };
+      return runRegistry(args.module, args.submodule, args.feature, params, ctx);
+    },
+  },
+];
 
-// -----------------------------------------------------------------------------
-// TOOL REGISTRY
-// -----------------------------------------------------------------------------
-export const aiTools: Record<string, AITool> = {
-  search_students: searchStudentTool,
-  get_fee_balance: getFeeBalanceTool,
-  get_today_attendance_summary: getTodayAttendanceSummaryTool,
-  get_financial_summary: getFinancialSummaryTool,
-};
+const toolMap = new Map<string, AIToolDefinition>();
+for (const t of AI_TOOL_DEFINITIONS) {
+  toolMap.set(t.name, t);
+}
+
+export function getGeminiFunctionDeclarations() {
+  return AI_TOOL_DEFINITIONS.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: {
+      type: SchemaType.OBJECT,
+      properties: tool.parameters.properties as unknown as Record<string, Schema>,
+      required: tool.parameters.required,
+    },
+  }));
+}
+
+export async function executeAITool(
+  name: string,
+  rawArgs: unknown,
+  baseCtx: AIToolContext
+): Promise<{ label: string; result: any }> {
+  const tool = toolMap.get(name);
+  if (!tool) {
+    return { label: name, result: { error: `Unknown tool: ${name}` } };
+  }
+
+  const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, any>;
+  const effectiveLevel = normalizeLevel((args.level as string | undefined) || baseCtx.level);
+
+  const ctx: ApiContext = {
+    tenantId: baseCtx.tenantId,
+    userId: baseCtx.userId,
+    roleName: baseCtx.roleName,
+    level: effectiveLevel,
+  };
+
+  const result = await tool.execute(args, ctx);
+  return { label: tool.label, result };
+}

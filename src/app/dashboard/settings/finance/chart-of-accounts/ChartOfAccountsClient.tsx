@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import { BookOpen, Plus, Trash2, List, CheckCircle, Loader2, X } from "lucide-react";
-import { createChartOfAccount, deleteChartOfAccount } from "@/app/actions/chartOfAccounts";
+import { BookOpen, Plus, Trash2, List, CheckCircle, Loader2, X, Pencil } from "lucide-react";
+import { createChartOfAccount, updateChartOfAccount, deleteChartOfAccount } from "@/app/actions/chartOfAccounts";
 import { useRouter } from "next/navigation";
 
 const TYPE_COLORS: Record<string, string> = {
@@ -25,6 +25,9 @@ export default function ChartOfAccountsClient({ accounts }: { accounts: any[] })
   const [accountName, setAccountName] = useState("");
   const [accountType, setAccountType] = useState<"ASSET" | "LIABILITY" | "EQUITY" | "REVENUE" | "EXPENSE">("REVENUE");
   const [description, setDescription] = useState("");
+  const [isActive, setIsActive] = useState(true);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formError, setFormError] = useState("");
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -33,23 +36,35 @@ export default function ChartOfAccountsClient({ accounts }: { accounts: any[] })
 
   const resetForm = () => {
     setAccountCode(""); setAccountName(""); setDescription("");
-    setAccountType("REVENUE");
+    setAccountType("REVENUE"); setIsActive(true); setEditingId(null); setFormError("");
+  };
+
+  const openEdit = (account: any) => {
+    setAccountCode(account.accountCode); setAccountName(account.accountName);
+    setAccountType(account.accountType); setDescription(account.description || "");
+    setIsActive(account.isActive !== false); setEditingId(account.id); setFormError("");
+    setShowModal(true);
   };
 
   const handleCreate = () => {
     if (!accountCode || !accountName) return;
     startTransition(async () => {
-      await createChartOfAccount({ accountCode, accountName, accountType, description });
+      const payload = { accountCode, accountName, accountType, description, isActive };
+      const wasEdit = !!editingId;
+      const res = editingId ? await updateChartOfAccount(editingId, payload) : await createChartOfAccount(payload);
+      if (!res?.success) { setFormError((res as any)?.error || "Failed to save account."); return; }
       setShowModal(false);
       resetForm();
       router.refresh();
-      showToast("Account created!");
+      showToast(wasEdit ? "Account updated!" : "Account created!");
     });
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = (account: any) => {
+    if (!confirm(`Delete account ${account.accountCode} — ${account.accountName}?`)) return;
     startTransition(async () => {
-      await deleteChartOfAccount(id);
+      const res = await deleteChartOfAccount(account.id);
+      if (!res?.success) { alert((res as any)?.error || "Failed to delete account."); return; }
       router.refresh();
       showToast("Account deleted.");
     });
@@ -82,7 +97,7 @@ export default function ChartOfAccountsClient({ accounts }: { accounts: any[] })
           </div>
         </div>
         <button
-          onClick={() => setShowModal(true)}
+          onClick={() => { resetForm(); setShowModal(true); }}
           disabled={isPending}
           className="flex items-center gap-2 bg-slate-800 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm hover:bg-slate-700 transition-colors disabled:opacity-60"
         >
@@ -117,19 +132,31 @@ export default function ChartOfAccountsClient({ accounts }: { accounts: any[] })
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-black text-slate-800">{account.accountCode}</span>
                           <span className="text-sm font-bold text-slate-600">— {account.accountName}</span>
+                          {account.isActive === false && <span className="text-[10px] uppercase font-black text-slate-400">Inactive</span>}
                         </div>
                         {account.description && (
                           <p className="text-xs font-medium text-slate-500 mt-0.5">{account.description}</p>
                         )}
                       </div>
                     </div>
-                    <button
-                      onClick={() => handleDelete(account.id)}
-                      disabled={isPending}
-                      className="text-slate-300 hover:text-red-500 p-2 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-30"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => openEdit(account)}
+                        disabled={isPending}
+                        aria-label={`Edit account ${account.accountCode}`}
+                        className="text-slate-300 hover:text-blue-600 p-2 disabled:opacity-30"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(account)}
+                        disabled={isPending}
+                        aria-label={`Delete account ${account.accountCode}`}
+                        className="text-slate-300 hover:text-red-500 p-2 disabled:opacity-30"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -143,7 +170,7 @@ export default function ChartOfAccountsClient({ accounts }: { accounts: any[] })
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl overflow-hidden border border-slate-200">
             <div className="flex items-center justify-between p-6 border-b border-slate-100 bg-slate-50/50">
-              <h3 className="text-lg font-black text-slate-800">New Account</h3>
+              <h3 className="text-lg font-black text-slate-800">{editingId ? "Edit Account" : "New Account"}</h3>
               <button onClick={() => { setShowModal(false); resetForm(); }} className="text-slate-400 hover:text-slate-600 transition-colors">
                 <X className="w-5 h-5" />
               </button>
@@ -198,6 +225,12 @@ export default function ChartOfAccountsClient({ accounts }: { accounts: any[] })
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-medium focus:outline-none focus:border-blue-500 focus:bg-white transition-all resize-none"
                 />
               </div>
+              {editingId && (
+                <label className="flex items-center gap-2 text-sm font-bold text-slate-700">
+                  <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} /> Active
+                </label>
+              )}
+              {formError && <p className="text-sm font-bold text-red-600">{formError}</p>}
             </div>
 
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">

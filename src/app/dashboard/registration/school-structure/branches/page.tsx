@@ -4,8 +4,12 @@ import React, { useState, useEffect } from "react";
 import { Search, Plus, Filter, Building2, MapPin, Users, Crown, Settings, Map, ChevronRight, ChevronLeft, Building, Edit, Trash2 } from "lucide-react";
 import { getBranches, createBranch, updateBranch, deleteBranch } from "@/app/actions/branches";
 
-// A mock tenantId for now, usually you'd get this from context or auth session
-const TENANT_ID = "cm01z2a6n000008ldexnwb08h";
+const LEVEL_OPTIONS = [
+  { value: "PRE_PRIMARY", label: "Pre-Primary" },
+  { value: "PRIMARY", label: "Primary" },
+  { value: "JUNIOR", label: "Junior School" },
+  { value: "SENIOR", label: "Senior School" },
+];
 
 interface Branch {
   id: string;
@@ -21,12 +25,13 @@ interface Branch {
     classes: number;
     tenantUsers: number;
   };
-  // Mock field for enrollment visualization
+  // Students currently enrolled in this branch's classes
   current?: number;
 }
 
 export default function BranchesPage() {
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -43,21 +48,21 @@ export default function BranchesPage() {
     capacity: "",
     status: "Active",
     founded: "",
+    levelTypes: [] as string[],
   });
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const fetchBranches = async () => {
     setLoading(true);
     // In a real app, tenantId is fetched from user context. 
     // If you have a different default tenantId in your local DB, use it or fetch it.
     // For this demonstration, if the first fetch returns empty, we might just show an empty list.
-    const res = await getBranches(TENANT_ID);
+    const res = await getBranches();
     if (res.success && res.data) {
-      // mapping current as a random or 0 for UI purposes since it's not in DB
-      const mapped = res.data.map(b => ({
-        ...b,
-        current: Math.floor(Math.random() * (b.capacity || 100))
-      }));
-      setBranches(mapped);
+      setBranches(res.data as Branch[]);
+    } else {
+      alert(res.error || "Failed to load branches");
     }
     setLoading(false);
   };
@@ -70,7 +75,7 @@ export default function BranchesPage() {
     fetchBranches();
   }, []);
 
-  const filtered = branches.filter(b => 
+  const filtered = branches.filter(b => (statusFilter === "all" || b.status === statusFilter)).filter(b => 
     b.name.toLowerCase().includes(search.toLowerCase()) || 
     (b.head && b.head.toLowerCase().includes(search.toLowerCase()))
   );
@@ -91,6 +96,7 @@ export default function BranchesPage() {
         capacity: branch.capacity ? String(branch.capacity) : "",
         status: branch.status || "Active",
         founded: branch.founded || "",
+        levelTypes: branch.levelTypes || [],
       });
     } else {
       setIsEditing(false);
@@ -102,8 +108,10 @@ export default function BranchesPage() {
         capacity: "",
         status: "Active",
         founded: "",
+        levelTypes: ["PRIMARY"],
       });
     }
+    setFormError("");
     setIsModalOpen(true);
   };
 
@@ -113,48 +121,41 @@ export default function BranchesPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isEditing && selectedBranchId) {
-      const res = await updateBranch(selectedBranchId, {
-        name: formData.name,
-        address: formData.address,
-        head: formData.head,
-        capacity: formData.capacity ? Number(formData.capacity) : undefined,
-        status: formData.status,
-        founded: formData.founded,
-      });
-      if (res.success) {
-        fetchBranches();
-        handleCloseModal();
-      } else {
-        alert("Failed to update branch");
-      }
-    } else {
-      // Need a valid tenant ID to create. We use our fallback if not present.
-      const res = await createBranch({
-        tenantId: TENANT_ID,
-        name: formData.name,
-        address: formData.address,
-        head: formData.head,
-        capacity: formData.capacity ? Number(formData.capacity) : undefined,
-        status: formData.status,
-        founded: formData.founded,
-      });
-      if (res.success) {
-        fetchBranches();
-        handleCloseModal();
-      } else {
-        alert("Failed to create branch");
-      }
+    setFormError("");
+    setSaving(true);
+    const payload = {
+      name: formData.name,
+      address: formData.address,
+      head: formData.head,
+      capacity: formData.capacity,
+      status: formData.status,
+      founded: formData.founded,
+      levelTypes: formData.levelTypes,
+    };
+    const res = isEditing && selectedBranchId ? await updateBranch(selectedBranchId, payload) : await createBranch(payload);
+    setSaving(false);
+    if (!res.success) {
+      setFormError(res.error || "Failed to save branch");
+      return;
     }
+    handleCloseModal();
+    fetchBranches();
   };
 
-  const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this branch?")) {
-      const res = await deleteBranch(id);
+  const toggleLevel = (level: string) => {
+    setFormData((f) => ({
+      ...f,
+      levelTypes: f.levelTypes.includes(level) ? f.levelTypes.filter((l) => l !== level) : [...f.levelTypes, level],
+    }));
+  };
+
+  const handleDelete = async (b: Branch) => {
+    if (confirm(`Are you sure you want to delete ${b.name}?`)) {
+      const res = await deleteBranch(b.id);
       if (res.success) {
         fetchBranches();
       } else {
-        alert("Failed to delete branch");
+        alert(res.error || "Failed to delete branch");
       }
     }
   };
@@ -199,9 +200,13 @@ export default function BranchesPage() {
             />
           </div>
           <div className="flex gap-2">
-            <button className="flex items-center gap-2 px-3 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-sm">
-              <Filter className="w-4 h-4" /> Filter
-            </button>
+            <select aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-3 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl shadow-sm">
+              <option value="all">All statuses</option>
+              <option value="Active">Active</option>
+              <option value="Full">Full</option>
+              <option value="Onboarding">Onboarding</option>
+              <option value="Inactive">Inactive</option>
+            </select>
             <button onClick={() => handleOpenModal()} className="flex items-center gap-2 px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-md shadow-primary-900/20 hover:-translate-y-0.5 transition-all">
               <Plus className="w-4 h-4" /> Add Branch
             </button>
@@ -241,7 +246,7 @@ export default function BranchesPage() {
                           <div>
                             <p className="font-bold text-slate-800 text-sm">{b.name}</p>
                             <div className="flex items-center gap-1.5 mt-0.5">
-                              <span className="text-[10px] font-black text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded truncate max-w-[80px]" title={b.id}>{b.id}</span>
+                              <span className="text-[10px] font-black text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded truncate max-w-[80px]" >{b._count?.classes ?? 0} classes</span>
                               <span className="text-[10px] font-bold text-slate-500">• Founded {b.founded || 'N/A'}</span>
                             </div>
                           </div>
@@ -292,10 +297,10 @@ export default function BranchesPage() {
                       </td>
                       <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={() => handleOpenModal(b)} className="p-1.5 text-primary-600 bg-primary-50 hover:bg-primary-100 border border-primary-100 rounded-lg" title="Edit Branch">
+                          <button onClick={() => handleOpenModal(b)} className="p-1.5 text-primary-600 bg-primary-50 hover:bg-primary-100 border border-primary-100 rounded-lg" title="Edit Branch" aria-label={`Edit ${b.name}`}>
                             <Edit className="w-4 h-4" />
                           </button>
-                          <button onClick={() => handleDelete(b.id)} className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg border border-transparent hover:border-rose-100" title="Delete Branch">
+                          <button onClick={() => handleDelete(b)} className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg border border-transparent hover:border-rose-100" title="Delete Branch" aria-label={`Delete ${b.name}`}>
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
@@ -341,6 +346,7 @@ export default function BranchesPage() {
                     <option value="Active">Active</option>
                     <option value="Full">Full</option>
                     <option value="Onboarding">Onboarding</option>
+                    <option value="Inactive">Inactive</option>
                   </select>
                 </div>
               </div>
@@ -348,11 +354,23 @@ export default function BranchesPage() {
                 <label className="block text-xs font-bold text-slate-700 mb-1">Founded Year</label>
                 <input type="text" value={formData.founded} onChange={e => setFormData({...formData, founded: e.target.value})} className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-400" placeholder="e.g. 2010" />
               </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Levels Offered</label>
+                <div className="flex flex-wrap gap-2">
+                  {LEVEL_OPTIONS.map((l) => (
+                    <label key={l.value} className="flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5">
+                      <input type="checkbox" checked={formData.levelTypes.includes(l.value)} onChange={() => toggleLevel(l.value)} />
+                      {l.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              {formError && <p className="text-sm font-bold text-red-600">{formError}</p>}
               
               <div className="pt-4 flex gap-3">
                 <button type="button" onClick={handleCloseModal} className="flex-1 px-4 py-2 text-sm font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition-all">Cancel</button>
-                <button type="submit" className="flex-1 px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-md shadow-primary-900/20 transition-all">
-                  {isEditing ? "Save Changes" : "Create Branch"}
+                <button type="submit" disabled={saving} className="flex-1 px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-md shadow-primary-900/20 transition-all disabled:opacity-50">
+                  {saving ? "Saving..." : isEditing ? "Save Changes" : "Create Branch"}
                 </button>
               </div>
             </form>

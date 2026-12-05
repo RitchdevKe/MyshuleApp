@@ -3,7 +3,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Users, Shield, MessageCircle, Banknote, UserPlus, Download } from "lucide-react";
-import { getParentLayoutStats } from "@/app/actions/parents";
+import { getParentLayoutStats, getParents } from "@/app/actions/parents";
 
 const TABS = [
   { name: "Parents",       href: "/dashboard/registration/parents/parents",       icon: Users,          desc: "Parent profiles" },
@@ -14,6 +14,28 @@ const TABS = [
 
 export default function ParentsLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const [exporting, setExporting] = useState(false);
+
+  const exportDirectory = async () => {
+    setExporting(true);
+    const res = await getParents();
+    setExporting(false);
+    if (!res.success) { alert(res.error || "Export failed."); return; }
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [
+      ["First Name", "Last Name", "Phone", "Email", "National ID", "Status", "Children"],
+      ...res.data.map((p: any) => [
+        p.firstName, p.lastName, p.phonePrimary, p.user?.email || "", p.nationalIdNumber || "",
+        p.user?.status === "ACTIVE" ? "Active" : "Archived",
+        (p.students || []).map((l: any) => `${l.student?.firstName} ${l.student?.lastName} (${l.relationship})`).join("; "),
+      ]),
+    ];
+    const blob = new Blob([rows.map(r => r.map(esc).join(",")).join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "parents-directory.csv"; a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const [stats, setStats] = useState([
     { label: "Total Parents",     value: "...",  sub: "Registered profiles",  color: "from-primary-800 to-primary-900" },
@@ -37,7 +59,7 @@ export default function ParentsLayout({ children }: { children: React.ReactNode 
       }
     }
     loadStats();
-  }, []);
+  }, [pathname]);
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-16">
@@ -72,11 +94,11 @@ export default function ParentsLayout({ children }: { children: React.ReactNode 
         </div>
 
         <div className="relative z-10 px-6 pb-4 flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
+          <Link href="/dashboard/registration/parents/parents?new=1" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
             <UserPlus className="w-3.5 h-3.5" /> Add Parent
-          </button>
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all">
-            <Download className="w-3.5 h-3.5" /> Export Directory
+          </Link>
+          <button onClick={exportDirectory} disabled={exporting} aria-label="Export parent directory as CSV" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all disabled:opacity-60">
+            <Download className="w-3.5 h-3.5" /> {exporting ? "Exporting..." : "Export Directory"}
           </button>
         </div>
       </div>

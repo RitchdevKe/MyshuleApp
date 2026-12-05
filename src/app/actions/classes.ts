@@ -2,105 +2,161 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 const REVALIDATE_PATHS = [
   "/dashboard/administration/system/organization",
-  "/dashboard/registration/school-structure/classes"
+  "/dashboard/registration/school-structure/classes",
+  "/dashboard/academics/curriculum/classes-streams",
+  "/dashboard/settings/finance/fee-structures",
 ];
 
 function revalidateAll() {
-  REVALIDATE_PATHS.forEach(p => revalidatePath(p));
+  REVALIDATE_PATHS.forEach((p) => revalidatePath(p));
+}
+
+type Result = { success: boolean; error?: string; id?: string };
+
+function fail(error: any, fallback: string, duplicate: string): Result {
+  if (error?.code === "P2002") return { success: false, error: duplicate };
+  console.error(fallback, error);
+  return { success: false, error: fallback };
 }
 
 export async function getClassesAndStreams() {
+  const tenantId = await requireTenantId();
   return await prisma.class.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
+    where: { tenantId },
     include: {
       branch: true,
       streams: {
-        include: {
-          _count: {
-            select: { enrollments: true }
-          }
-        }
+        include: { _count: { select: { enrollments: true } } },
+        orderBy: { name: "asc" },
       },
-      _count: {
-        select: { enrollments: true }
-      }
+      _count: { select: { enrollments: true } },
     },
-    orderBy: { name: 'asc' }
+    orderBy: { name: "asc" },
   });
 }
 
 export async function getBranches() {
-  return await prisma.branch.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID }
-  });
+  const tenantId = await requireTenantId();
+  return await prisma.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" } });
 }
 
-export async function createClass(data: { branchId: string; name: string }) {
-  const result = await prisma.class.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      branchId: data.branchId,
-      name: data.name,
+async function checkBranch(tenantId: string, branchId: string) {
+  return prisma.branch.findFirst({ where: { id: branchId, tenantId }, select: { id: true } });
+}
+
+export async function createClass(data: { branchId: string; name: string }): Promise<Result> {
+  try {
+    const tenantId = await requireTenantId();
+    const name = String(data.name || "").trim();
+    if (!name) return { success: false, error: "Class name is required." };
+    if (!(await checkBranch(tenantId, data.branchId))) return { success: false, error: "Select a valid branch." };
+    const result = await prisma.class.create({ data: { tenantId, branchId: data.branchId, name } });
+    revalidateAll();
+    return { success: true, id: result.id };
+  } catch (error: any) {
+    return fail(error, "Failed to create class.", "A class with that name already exists.");
+  }
+}
+
+export async function updateClass(id: string, data: { branchId: string; name: string }): Promise<Result> {
+  try {
+    const tenantId = await requireTenantId();
+    const name = String(data.name || "").trim();
+    if (!name) return { success: false, error: "Class name is required." };
+    if (!(await checkBranch(tenantId, data.branchId))) return { success: false, error: "Select a valid branch." };
+    const res = await prisma.class.updateMany({ where: { id, tenantId }, data: { branchId: data.branchId, name } });
+    if (res.count === 0) return { success: false, error: "Class not found." };
+    revalidateAll();
+    return { success: true };
+  } catch (error: any) {
+    return fail(error, "Failed to update class.", "A class with that name already exists.");
+  }
+}
+
+export async function deleteClass(id: string): Promise<Result> {
+  try {
+    const tenantId = await requireTenantId();
+    const cls = await prisma.class.findFirst({
+      where: { id, tenantId },
+      include: { _count: { select: { enrollments: true, streams: true, feeStructures: true } } },
+    });
+    if (!cls) return { success: false, error: "Class not found." };
+    const { enrollments, streams, feeStructures } = cls._count;
+    if (enrollments > 0) return { success: false, error: `Cannot delete ${cls.name}: ${enrollments} student enrollment(s) belong to it.` };
+    if (streams > 0) return { success: false, error: `Cannot delete ${cls.name}: remove its ${streams} stream(s) first.` };
+    if (feeStructures > 0) return { success: false, error: `Cannot delete ${cls.name}: ${feeStructures} fee structure(s) use it.` };
+    await prisma.class.delete({ where: { id: cls.id } });
+    revalidateAll();
+    return { success: true };
+  } catch (error: any) {
+    return fail(error, "Failed to delete class.", "");
+  }
+}
+
+function validCapacity(c: any) {
+  const n = Number(c);
+  return Number.isInteger(n) && n >= 1 && n <= 500 ? n : null;
+}
+
+export async function createStream(data: { classId: string; name: string; capacity: number }): Promise<Result> {
+  try {
+    const tenantId = await requireTenantId();
+    const name = String(data.name || "").trim();
+    if (!name) return { success: false, error: "Stream name is required." };
+    const capacity = validCapacity(data.capacity);
+    if (capacity === null) return { success: false, error: "Capacity must be a whole number between 1 and 500." };
+    const cls = await prisma.class.findFirst({ where: { id: data.classId, tenantId }, select: { id: true } });
+    if (!cls) return { success: false, error: "Select a valid class." };
+    const result = await prisma.stream.create({ data: { tenantId, classId: cls.id, name, capacity } });
+    revalidateAll();
+    return { success: true, id: result.id };
+  } catch (error: any) {
+    return fail(error, "Failed to create stream.", "That class already has a stream with this name.");
+  }
+}
+
+export async function updateStream(id: string, data: { classId: string; name: string; capacity: number }): Promise<Result> {
+  try {
+    const tenantId = await requireTenantId();
+    const name = String(data.name || "").trim();
+    if (!name) return { success: false, error: "Stream name is required." };
+    const capacity = validCapacity(data.capacity);
+    if (capacity === null) return { success: false, error: "Capacity must be a whole number between 1 and 500." };
+    const stream = await prisma.stream.findFirst({ where: { id, tenantId }, include: { _count: { select: { enrollments: true } } } });
+    if (!stream) return { success: false, error: "Stream not found." };
+    const cls = await prisma.class.findFirst({ where: { id: data.classId, tenantId }, select: { id: true } });
+    if (!cls) return { success: false, error: "Select a valid class." };
+    if (cls.id !== stream.classId && stream._count.enrollments > 0) {
+      return { success: false, error: `Cannot move ${stream.name} to another class: it has ${stream._count.enrollments} enrolled student(s).` };
     }
-  });
-  revalidateAll();
-  return { success: true, id: result.id };
+    await prisma.stream.update({ where: { id: stream.id }, data: { classId: cls.id, name, capacity } });
+    revalidateAll();
+    return { success: true };
+  } catch (error: any) {
+    return fail(error, "Failed to update stream.", "That class already has a stream with this name.");
+  }
 }
 
-export async function updateClass(id: string, data: { branchId: string; name: string }) {
-  await prisma.class.update({
-    where: { id },
-    data: {
-      branchId: data.branchId,
-      name: data.name,
-    }
-  });
-  revalidateAll();
-  return { success: true };
-}
-
-export async function deleteClass(id: string) {
-  await prisma.class.delete({
-    where: { id }
-  });
-  revalidateAll();
-  return { success: true };
-}
-
-export async function createStream(data: { classId: string; name: string; capacity: number }) {
-  const result = await prisma.stream.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      classId: data.classId,
-      name: data.name,
-      capacity: data.capacity,
-    }
-  });
-  revalidateAll();
-  return { success: true, id: result.id };
-}
-
-export async function updateStream(id: string, data: { classId: string; name: string; capacity: number }) {
-  await prisma.stream.update({
-    where: { id },
-    data: {
-      classId: data.classId,
-      name: data.name,
-      capacity: data.capacity,
-    }
-  });
-  revalidateAll();
-  return { success: true };
-}
-
-export async function deleteStream(id: string) {
-  await prisma.stream.delete({
-    where: { id }
-  });
-  revalidateAll();
-  return { success: true };
+export async function deleteStream(id: string): Promise<Result> {
+  try {
+    const tenantId = await requireTenantId();
+    const stream = await prisma.stream.findFirst({
+      where: { id, tenantId },
+      include: { _count: { select: { enrollments: true, attendanceRegisters: true, allocations: true } } },
+    });
+    if (!stream) return { success: false, error: "Stream not found." };
+    const { enrollments, attendanceRegisters, allocations } = stream._count;
+    if (enrollments > 0) return { success: false, error: `Cannot delete ${stream.name}: ${enrollments} student(s) are enrolled in it.` };
+    if (attendanceRegisters > 0) return { success: false, error: `Cannot delete ${stream.name}: it has ${attendanceRegisters} attendance register(s).` };
+    if (allocations > 0) return { success: false, error: `Cannot delete ${stream.name}: ${allocations} teacher allocation(s) use it.` };
+    await prisma.stream.delete({ where: { id: stream.id } });
+    revalidateAll();
+    return { success: true };
+  } catch (error: any) {
+    return fail(error, "Failed to delete stream.", "");
+  }
 }

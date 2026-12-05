@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { GraduationCap, Award, CheckSquare, Clock, FileText, Calendar, Save, BookOpen, AlarmClock, Settings } from "lucide-react";
+import { GraduationCap, Award, CheckSquare, Clock, FileText, Calendar, BookOpen, AlarmClock, Settings } from "lucide-react";
 
 export default function AcademicSettingsLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -31,12 +31,6 @@ export default function AcademicSettingsLayout({ children }: { children: React.R
           <p className="text-sm text-primary-100 font-medium mt-1">
             Configure terms, grading systems, reporting rules, and timetables.
           </p>
-        </div>
-        <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-5 py-2.5 bg-white text-primary-900 rounded-xl font-bold text-sm hover:bg-primary-50 transition-colors shadow-sm">
-              <Save className="w-4 h-4" />
-              Save Changes
-            </button>
         </div>
       </div>
 

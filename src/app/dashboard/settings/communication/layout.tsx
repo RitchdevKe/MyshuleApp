@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { MessageSquare, LayoutTemplate, Share2, Zap, Save } from "lucide-react";
+import { MessageSquare, LayoutTemplate, Share2, Zap } from "lucide-react";
 
 export default function CommunicationSettingsLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -25,12 +25,6 @@ export default function CommunicationSettingsLayout({ children }: { children: Re
           <p className="text-sm text-primary-100 font-medium mt-1">
             Configure notification templates, channels, and automation triggers.
           </p>
-        </div>
-        <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-5 py-2.5 bg-white text-primary-900 rounded-xl font-bold text-sm hover:bg-primary-50 transition-colors shadow-sm">
-              <Save className="w-4 h-4" />
-              Save Changes
-            </button>
         </div>
       </div>
 

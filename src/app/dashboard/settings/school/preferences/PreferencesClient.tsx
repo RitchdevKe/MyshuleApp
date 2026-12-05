@@ -21,11 +21,15 @@ export default function PreferencesClient({ tenant }: { tenant: any }) {
   const handleSave = () => {
     startTransition(async () => {
       try {
-        await updateSchoolProfile(formData);
+        const res = await updateSchoolProfile(formData);
+        if (!res?.success) {
+          alert(res?.error || "Failed to save preferences");
+          return;
+        }
         router.refresh();
         alert("Preferences saved successfully!");
-      } catch (e) {
-        alert("Failed to save preferences");
+      } catch (e: any) {
+        alert(e?.message || "Failed to save preferences");
       }
     });
   };

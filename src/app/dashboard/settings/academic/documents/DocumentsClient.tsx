@@ -22,6 +22,12 @@ export default function DocumentsClient({ templates: initialTemplates }: { templ
     setTimeout(() => setToast(null), 3000);
   };
 
+  const failed = (res: any, fallback: string) => {
+    if (res?.success) return false;
+    alert(res?.error || fallback);
+    return true;
+  };
+
   const handleToggle = (key: string) => {
     if (!activeTemplate) return;
     setActiveTemplate({ ...activeTemplate, [key]: !activeTemplate[key] });
@@ -35,13 +41,14 @@ export default function DocumentsClient({ templates: initialTemplates }: { templ
   const handleSave = () => {
     if (!activeTemplate) return;
     startTransition(async () => {
-      await updateDocumentTemplate(activeTemplate.id, {
+      const res = await updateDocumentTemplate(activeTemplate.id, {
         showClassTeacherRemarks: activeTemplate.showClassTeacherRemarks,
         showPrincipalRemarks: activeTemplate.showPrincipalRemarks,
         showAttendance: activeTemplate.showAttendance,
         showBehavior: activeTemplate.showBehavior,
         footerText: activeTemplate.footerText,
       });
+      if (failed(res, "Failed to save template")) return;
       router.refresh();
       showToast("Template saved successfully!");
     });
@@ -50,7 +57,9 @@ export default function DocumentsClient({ templates: initialTemplates }: { templ
   const handleCreate = () => {
     if (!newName.trim()) return;
     startTransition(async () => {
-      await createDocumentTemplate({ name: newName.trim(), type: newType });
+      const res = await createDocumentTemplate({ name: newName.trim(), type: newType });
+      if (failed(res, "Failed to create template")) return;
+      if ((res as any).template) setActiveTemplate((res as any).template);
       setShowCreateModal(false);
       setNewName("");
       router.refresh();
@@ -62,7 +71,8 @@ export default function DocumentsClient({ templates: initialTemplates }: { templ
     if (!activeTemplate) return;
     if (confirm("Are you sure you want to delete this template?")) {
       startTransition(async () => {
-        await deleteDocumentTemplate(activeTemplate.id);
+        const res = await deleteDocumentTemplate(activeTemplate.id);
+        if (failed(res, "Failed to delete template")) return;
         setActiveTemplate(null);
         router.refresh();
         showToast("Template deleted.");
@@ -73,7 +83,8 @@ export default function DocumentsClient({ templates: initialTemplates }: { templ
   const handleSetDefault = () => {
     if (!activeTemplate) return;
     startTransition(async () => {
-      await setDefaultDocumentTemplate(activeTemplate.id, activeTemplate.type);
+      const res = await setDefaultDocumentTemplate(activeTemplate.id, activeTemplate.type);
+      if (failed(res, "Failed to set default")) return;
       setActiveTemplate({ ...activeTemplate, isDefault: true });
       router.refresh();
       showToast("Template set as default.");
@@ -160,6 +171,8 @@ export default function DocumentsClient({ templates: initialTemplates }: { templ
                   <button
                     onClick={handleDelete}
                     disabled={isPending}
+                    aria-label="Delete template"
+                    title="Delete template"
                     className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors disabled:opacity-50"
                   >
                     <Trash2 className="w-5 h-5" />

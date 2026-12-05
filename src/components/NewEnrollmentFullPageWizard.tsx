@@ -62,7 +62,7 @@ export function NewEnrollmentFullPageWizard({
   const [lastName, setLastName] = useState('');
   const [preferredName, setPreferredName] = useState('');
   const [gender, setGender] = useState<string>('M');
-  const [dob, setDob] = useState('2010-01-01');
+  const [dob, setDob] = useState('');
   const [studentId, setStudentId] = useState('S-' + Math.floor(1000 + Math.random() * 9000));
   const [nationality, setNationality] = useState('Kenyan');
   const [stateRegion, setStateRegion] = useState('Nairobi');
@@ -74,8 +74,8 @@ export function NewEnrollmentFullPageWizard({
   const [schoolEmail, setSchoolEmail] = useState('');
 
   // Step 2: Admission
-  const [admissionDate, setAdmissionDate] = useState('2026-05-27');
-  const [academicYear, setAcademicYear] = useState('2026');
+  const [admissionDate, setAdmissionDate] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  const [academicYear, setAcademicYear] = useState(String(new Date().getFullYear()));
   const [previousSchool, setPreviousSchool] = useState('');
   const [selectedGrade, setSelectedGrade] = useState(grades[grades.length - 1] || 'Grade 12');
   const [selectedStream, setSelectedStream] = useState(streams[0] || 'East');
@@ -184,13 +184,13 @@ export function NewEnrollmentFullPageWizard({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firstName.trim() || !lastName.trim()) {
-      alert('First Name and Last Name are required.');
+    if (!firstName.trim() || !lastName.trim() || !dob) {
+      alert('First Name, Last Name and Date of Birth are required.');
       setCurrentStep(1);
       return;
     }
-    if (!studentId.trim() || !homeAddress.trim() || !primaryPhone.trim()) {
-      alert('Student ID, Address, and Primary Phone are required.');
+    if (!homeAddress.trim() || !primaryPhone.trim()) {
+      alert('Address and Primary Phone are required.');
       setCurrentStep(1);
       return;
     }
@@ -214,7 +214,7 @@ export function NewEnrollmentFullPageWizard({
       formData: {
         firstName, middleName, lastName, preferredName, gender, dob, studentId, nationality, stateRegion, nationalId,
         homeAddress, city, postalCode, primaryPhone, schoolEmail,
-        admissionDate, academicYear, previousSchool, transferReason, house, studentType,
+        admissionDate, academicYear, stream: selectedStream, previousSchool, transferReason, house, studentType,
         boardingDorm, boardingRoom, boardingPlan,
         emerName, emerRelation, emerPhone, guardians,
         bloodGroup, allergies, conditions, doctorName, doctorPhone, coreStrengths, challenges,
@@ -423,10 +423,9 @@ export function NewEnrollmentFullPageWizard({
               {/* Identity numbers */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 bg-white p-4 border border-slate-100 rounded-2xl">
                 <div>
-                  <label className="block text-[16px] font-bold text-slate-500 uppercase mb-1">Student ID/Adm *</label>
+                  <label className="block text-[16px] font-bold text-slate-500 uppercase mb-1">Previous Student ID (optional)</label>
                   <input 
                     type="text" 
-                    required 
                     value={studentId} 
                     onChange={e => setStudentId(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 tabular-nums tracking-wider"
@@ -1196,9 +1195,9 @@ export function NewEnrollmentFullPageWizard({
             </button>
           ) : (
             <button
-              type="submit"
+              type="button"
               onClick={handleSubmit}
-              disabled={!consentEnrollment || !consentDataPrivacy}
+              disabled={isSubmitting || !consentEnrollment || !consentDataPrivacy}
               className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[17px] font-bold rounded-xl shadow-lg shadow-emerald-600/20 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Check className="w-4 h-4" /> Submit Application

@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Search, Home, BarChart2, CreditCard, MessageSquare, User, Users, LogOut } from "lucide-react";
 import { navItems } from "./PortalNavigation";
-import { logout } from "@/app/actions/auth";
+import { performLogout } from "@/lib/auth-client";
 
 export default function CommandPalette() {
   const [isOpen, setIsOpen] = useState(false);
@@ -67,9 +67,8 @@ export default function CommandPalette() {
       name: "Sign Out",
       icon: LogOut,
       perform: async () => {
-        await logout();
-        router.push("/login");
         setIsOpen(false);
+        await performLogout("/login");
       },
     },
   ];

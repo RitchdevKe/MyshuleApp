@@ -1,12 +1,17 @@
 'use client';
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import {
-  Search, Plus, ChevronLeft, ChevronRight,
-  TrendingUp, TrendingDown, GraduationCap, CheckCircle2,
-  Clock, Edit2, Trash2, X
+  Search, TrendingUp, TrendingDown, CheckCircle2, Clock, Undo2, X, ArrowRight, Users,
 } from "lucide-react";
-import { getStudentProgress } from "@/app/actions/progress";
+import { getStudentProgress, promoteStudents, undoPromotion } from "@/app/actions/progress";
+
+type Row = {
+  studentId: string; admissionNumber: string; name: string; fromClassId: string; from: string; to: string;
+  status: "Promoted" | "Pending" | "Repeat"; score: number | null; grade: string | null; exam: string | null;
+};
+type ClassOpt = { id: string; name: string; streams: { id: string; name: string }[] };
 
 const statusConfig: Record<string, { pill: string; icon: React.ElementType }> = {
   Promoted: { pill: "bg-emerald-50 text-emerald-700 border-emerald-200", icon: CheckCircle2 },
@@ -14,157 +19,121 @@ const statusConfig: Record<string, { pill: string; icon: React.ElementType }> = 
   Repeat:   { pill: "bg-rose-50 text-rose-700 border-rose-200",          icon: TrendingDown },
 };
 
-const gradeColor = (avg: string) => {
-  if (avg.startsWith("A")) return "bg-emerald-50 text-emerald-700 border-emerald-200";
-  if (avg.startsWith("B")) return "bg-sky-50 text-sky-700 border-sky-200";
-  if (avg.startsWith("C")) return "bg-amber-50 text-amber-700 border-amber-200";
+const gradeColor = (g: string) => {
+  if (g.startsWith("A") || g.startsWith("E")) return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (g.startsWith("B") || g.startsWith("M")) return "bg-sky-50 text-sky-700 border-sky-200";
+  if (g.startsWith("C") || g.startsWith("AP")) return "bg-amber-50 text-amber-700 border-amber-200";
   return "bg-rose-50 text-rose-700 border-rose-200";
 };
 
+const field = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500";
+
 export default function ProgressPage() {
-  const [search, setSearch]     = useState("");
-  const [statusF, setStatusF]   = useState("All");
-  const [term, setTerm]         = useState("All");
-  const [progressData, setProgressData] = useState<Record<string, unknown>[]>([]);
+  const [search, setSearch]   = useState("");
+  const [statusF, setStatusF] = useState("All");
+  const [classF, setClassF]   = useState("All");
+  const [rows, setRows]       = useState<Row[]>([]);
+  const [classes, setClasses] = useState<ClassOpt[]>([]);
+  const [years, setYears]     = useState<{ current: string | null; next: string | null }>({ current: null, next: null });
   const [loading, setLoading] = useState(true);
+  const [error, setError]     = useState("");
+  const [notice, setNotice]   = useState("");
 
-  // Modal states
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [currentRecord, setCurrentRecord] = useState<Record<string, unknown> | null>(null);
+  // Promote modal: either one student, or every pending student of a class.
+  const [modal, setModal] = useState<null | { mode: "one"; row: Row } | { mode: "class" }>(null);
+  const [fromClassId, setFromClassId] = useState("");
+  const [toClassId, setToClassId] = useState("");
+  const [toStreamId, setToStreamId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
 
-  // Form states
-  const [formData, setFormData] = useState({
-    name: "",
-    id: "",
-    from: "",
-    to: "",
-    score: 0,
-    avg: "C",
-    status: "Pending",
-    term: "Term 1"
-  });
-
-  useEffect(() => {
-    getStudentProgress().then(res => {
-      if (res.success) {
-        const mapped = res.data.map((s: Record<string, unknown>) => {
-          const report = (s.reportCards as unknown[])?.[0] as Record<string, unknown> | undefined;
-          const enrollment = (s.enrollments as unknown[])?.[0] as Record<string, unknown> | undefined;
-          let status = "Pending";
-          
-          if (report) {
-            const overallGrade = report.overallGrade as string | undefined;
-            if (overallGrade && ["A", "B", "C"].some((g: string) => overallGrade.includes(g))) {
-              status = "Promoted";
-            } else if (overallGrade && ["D", "E"].some((g: string) => overallGrade.includes(g))) {
-              status = "Repeat";
-            }
-          }
-
-          const studentClass = enrollment?.class as Record<string, unknown> | undefined;
-          const exam = report?.exam as Record<string, unknown> | undefined;
-          const termObj = exam?.term as Record<string, unknown> | undefined;
-
-          return {
-            id: (s.admissionNumber as string) || (s.id as string),
-            name: `${s.firstName as string} ${s.lastName as string}`,
-            initials: `${(s.firstName as string)?.[0] || ""}${(s.lastName as string)?.[0] || ""}`.toUpperCase(),
-            from: (studentClass?.name as string) || "Unassigned",
-            to: status === "Promoted" ? "Next Class" : (status === "Repeat" ? ((studentClass?.name as string) || "Unassigned") : "TBD"),
-            avg: (report?.overallGrade as string) || "N/A",
-            score: typeof report?.averageScore === 'number' ? Math.round(report.averageScore) : 0,
-            status,
-            term: (termObj?.name as string) || "No exams yet"
-          };
-        });
-        setProgressData(mapped);
-      }
-      setLoading(false);
-    });
-  }, []);
-
-  const handleOpenModal = (record?: Record<string, unknown>) => {
-    if (record) {
-      setCurrentRecord(record);
-      setFormData({
-        name: record.name as string,
-        id: record.id as string,
-        from: record.from as string,
-        to: record.to as string,
-        score: record.score as number,
-        avg: record.avg as string,
-        status: record.status as string,
-        term: record.term as string
-      });
-    } else {
-      setCurrentRecord(null);
-      setFormData({
-        name: "",
-        id: `STU-${Math.floor(Math.random() * 10000)}`,
-        from: "",
-        to: "",
-        score: 0,
-        avg: "C",
-        status: "Pending",
-        term: "Term 1"
-      });
-    }
-    setIsModalOpen(true);
+  const load = async () => {
+    const res = await getStudentProgress();
+    setLoading(false);
+    if (!res.success) { setError(res.error || "Failed to load progress."); return; }
+    setRows(res.data as Row[]);
+    setClasses(res.classes as ClassOpt[]);
+    setYears({ current: res.currentYear?.name || null, next: res.nextYear?.name || null });
   };
 
-  const handleSave = () => {
-    if (!formData.name) return;
+  useEffect(() => { load(); }, []);
 
-    const initials = formData.name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 5000); };
 
-    if (currentRecord) {
-      // Update
-      setProgressData(prev => prev.map(r => r.id === currentRecord.id ? { ...r, ...formData, initials } : r));
-    } else {
-      // Add
-      setProgressData(prev => [{ ...formData, initials }, ...prev]);
-    }
-    setIsModalOpen(false);
+  const streamsFor = (id: string) => classes.find(c => c.id === id)?.streams || [];
+
+  const openOne = (row: Row) => {
+    setFormError("");
+    setModal({ mode: "one", row });
+    setToClassId(""); setToStreamId("");
+  };
+  const openClass = () => {
+    setFormError("");
+    setModal({ mode: "class" });
+    setFromClassId(""); setToClassId(""); setToStreamId("");
   };
 
-  const handleDelete = (id: string) => {
-    if (window.confirm("Are you sure you want to delete this progress record?")) {
-      setProgressData(prev => prev.filter(r => r.id !== id));
-    }
+  const classPending = useMemo(
+    () => rows.filter(r => r.fromClassId === fromClassId && r.status === "Pending"),
+    [rows, fromClassId],
+  );
+
+  const handlePromote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modal) return;
+    const ids = modal.mode === "one" ? [modal.row.studentId] : classPending.map(r => r.studentId);
+    if (ids.length === 0) { setFormError("No pending students in that class."); return; }
+    if (!toStreamId) { setFormError("Select the class and stream to move into."); return; }
+    setSaving(true);
+    setFormError("");
+    const res = await promoteStudents(ids, toStreamId);
+    setSaving(false);
+    if (!res.success) { setFormError(res.error || "Failed to promote."); return; }
+    setModal(null);
+    flash(`${res.count} student${res.count === 1 ? "" : "s"} placed for ${res.year}.`);
+    load();
   };
 
-  const filtered = progressData.filter(r => {
-    const matchSearch = !search || (r.name as string).toLowerCase().includes(search.toLowerCase());
+  const handleUndo = async (row: Row) => {
+    if (!confirm(`Undo the ${years.next} placement for ${row.name}?`)) return;
+    const res = await undoPromotion(row.studentId);
+    if (!res.success) { setError(res.error || "Failed to undo."); return; }
+    setError("");
+    flash(`${row.name} is pending again.`);
+    load();
+  };
+
+  const filtered = rows.filter(r => {
+    const q = search.trim().toLowerCase();
+    const matchSearch = !q || r.name.toLowerCase().includes(q) || r.admissionNumber.toLowerCase().includes(q);
     const matchStatus = statusF === "All" || r.status === statusF;
-    const matchTerm = term === "All" || r.term === term;
-    return matchSearch && matchStatus && matchTerm;
+    const matchClass  = classF === "All" || r.fromClassId === classF || (classF === "none" && !r.fromClassId);
+    return matchSearch && matchStatus && matchClass;
   });
 
   const counts = {
-    Promoted: progressData.filter(r => r.status === "Promoted").length,
-    Pending:  progressData.filter(r => r.status === "Pending").length,
-    Repeat:   progressData.filter(r => r.status === "Repeat").length,
+    Promoted: rows.filter(r => r.status === "Promoted").length,
+    Pending:  rows.filter(r => r.status === "Pending").length,
+    Repeat:   rows.filter(r => r.status === "Repeat").length,
   };
 
-  const terms = ["All", ...Array.from(new Set(progressData.map(r => r.term as string)))];
+  const visible = filtered.slice(0, 200);
 
   return (
     <div className="space-y-4">
-      {/* Summary cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {[
-          { label: "Promoted Students", value: counts.Promoted, icon: TrendingUp,   color: "from-emerald-500 to-teal-600" },
-          { label: "Pending Reviews",   value: counts.Pending,  icon: Clock,         color: "from-amber-500 to-orange-500" },
-          { label: "Repeating Class",   value: counts.Repeat,   icon: TrendingDown, color: "from-rose-500 to-red-600" },
+          { label: `Promoted to ${years.next || "next year"}`, value: counts.Promoted, icon: TrendingUp,   color: "from-emerald-500 to-teal-600" },
+          { label: "Pending Placement",   value: counts.Pending,  icon: Clock,         color: "from-amber-500 to-orange-500" },
+          { label: "Repeating Class",     value: counts.Repeat,   icon: TrendingDown, color: "from-rose-500 to-red-600" },
         ].map(c => {
           const Icon = c.icon;
           return (
-            <div key={c.label} className={`bg-gradient-to-br ${c.color} rounded-2xl p-4 text-white shadow-md flex items-center gap-3 relative overflow-hidden group`}>
-              <div className="absolute top-0 right-0 -mt-2 -mr-2 w-16 h-16 bg-white/10 rounded-full blur-xl group-hover:scale-150 transition-transform duration-700"></div>
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0 z-10">
+            <div key={c.label} className={`bg-gradient-to-br ${c.color} rounded-2xl p-4 text-white shadow-md flex items-center gap-3`}>
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
                 <Icon className="w-5 h-5 text-white" />
               </div>
-              <div className="z-10">
+              <div>
                 <p className="text-white/80 text-xs font-black uppercase tracking-wider">{c.label}</p>
                 <p className="text-2xl font-black mt-0.5 leading-none">{c.value}</p>
               </div>
@@ -173,47 +142,52 @@ export default function ProgressPage() {
         })}
       </div>
 
+      {!loading && !years.next && (
+        <div role="status" className="px-4 py-3 rounded-2xl border border-amber-200 bg-amber-50 text-sm font-bold text-amber-800">
+          Promotions place students into next year&apos;s classes. There is no academic year after {years.current || "the current one"} yet —{" "}
+          <Link href="/dashboard/registration/school-structure/academic" className="underline">create it under School Structure → Academic Years</Link>.
+        </div>
+      )}
+
       <div className="bg-white/60 backdrop-blur-xl border border-white/80 rounded-3xl shadow-lg overflow-hidden flex flex-col">
-        {/* Toolbar */}
         <div className="p-5 border-b border-slate-100 bg-white/80 flex flex-wrap items-center justify-between gap-4">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Search student..."
+              aria-label="Search students"
+              placeholder="Search student or Adm No..."
               value={search}
               onChange={e => setSearch(e.target.value)}
-              className="pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:bg-white w-72 transition-all"
+              className="pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:bg-white w-72"
             />
           </div>
-          <div className="flex items-center gap-3">
-            <select
-              value={term}
-              onChange={e => setTerm(e.target.value)}
-              className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all"
-            >
-              {terms.map(t => <option key={t as string} value={t as string}>{t as string}</option>)}
+          <div className="flex items-center gap-3 flex-wrap">
+            <select aria-label="Filter by current class" value={classF} onChange={e => setClassF(e.target.value)} className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700">
+              <option value="All">All classes</option>
+              {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              <option value="none">Unassigned</option>
             </select>
-
-            <select
-              value={statusF}
-              onChange={e => setStatusF(e.target.value)}
-              className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all"
-            >
-              {["All", "Promoted", "Pending", "Repeat"].map(st => <option key={st} value={st}>{st === "All" ? "All Statuses" : st}</option>)}
+            <select aria-label="Filter by status" value={statusF} onChange={e => setStatusF(e.target.value)} className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700">
+              {["All", "Pending", "Promoted", "Repeat"].map(st => <option key={st} value={st}>{st === "All" ? "All statuses" : st}</option>)}
             </select>
-
             <button
-              onClick={() => handleOpenModal()}
-              className="flex items-center gap-2 px-4 py-2.5 bg-primary-600 text-white rounded-xl text-sm font-bold hover:bg-primary-700 transition-colors"
+              onClick={openClass}
+              disabled={!years.next}
+              className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 hover:bg-primary-800 text-white text-sm font-black rounded-xl shadow-md disabled:opacity-50"
             >
-              <Plus className="w-4 h-4" />
-              Add Record
+              <Users className="w-4 h-4" /> Promote a Class
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto min-h-[400px]">
+        {(error || notice) && (
+          <div role={error ? "alert" : "status"} className={`px-5 py-2.5 text-sm font-bold border-b ${error ? "bg-red-50 text-red-700 border-red-100" : "bg-emerald-50 text-emerald-700 border-emerald-100"}`}>
+            {error || notice}
+          </div>
+        )}
+
+        <div className="overflow-x-auto min-h-[300px]">
           {loading ? (
             <div className="p-8 text-center text-slate-500 text-sm font-bold">Loading...</div>
           ) : (
@@ -221,215 +195,119 @@ export default function ProgressPage() {
               <thead>
                 <tr className="bg-slate-50/50 border-b border-slate-100">
                   <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Student</th>
-                  <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Current Grade</th>
-                  <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Score / Avg</th>
-                  <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Decision</th>
-                  <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Next Grade</th>
-                  <th className="px-5 py-4 w-24"></th>
+                  <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">{years.current || "Current"} → {years.next || "Next"}</th>
+                  <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Latest Result</th>
+                  <th className="px-5 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Status</th>
+                  <th className="px-5 py-4 w-32"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map(r => {
-                  const cfg = statusConfig[r.status] || statusConfig['Pending'];
-                  const Icon = cfg.icon;
-                  const gColor = gradeColor(r.avg);
+                {visible.map(r => {
+                  const cfg = statusConfig[r.status];
+                  const SIcon = cfg.icon;
                   return (
-                    <tr key={r.id} className="hover:bg-slate-50/50 transition-colors group">
+                    <tr key={r.studentId} className="hover:bg-slate-50/50">
                       <td className="px-5 py-3">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-white text-[11px] font-black shadow-sm bg-primary-600 flex-shrink-0`}>
-                            {r.initials}
-                          </div>
-                          <div>
-                            <p className="font-bold text-sm text-slate-800 leading-tight">{r.name}</p>
-                            <p className="text-[10px] font-bold text-slate-400">{r.id}</p>
-                          </div>
-                        </div>
+                        <p className="font-bold text-sm text-slate-800">{r.name}</p>
+                        <p className="text-[10px] font-bold text-slate-400">{r.admissionNumber}</p>
+                      </td>
+                      <td className="px-5 py-3 text-xs font-bold text-slate-600">
+                        <span>{r.from}</span>
+                        <ArrowRight className="w-3 h-3 inline mx-1.5 text-slate-400" />
+                        <span className={r.to ? "text-slate-800" : "text-slate-400"}>{r.to || "Not placed"}</span>
                       </td>
                       <td className="px-5 py-3">
-                        <span className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-                          <GraduationCap className="w-3.5 h-3.5 text-slate-400" />
-                          {r.from}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3 text-center">
-                        <div className="flex flex-col items-center gap-1">
-                          <div className="flex items-end gap-1">
-                            <span className="text-lg font-black text-slate-800 leading-none">{r.score}</span>
-                            <span className="text-[10px] font-bold text-slate-400 mb-0.5">/100</span>
-                          </div>
-                          {r.avg !== "N/A" && (
-                            <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${gColor}`}>
-                              {r.avg}
-                            </span>
-                          )}
-                        </div>
+                        {r.grade ? (
+                          <span className={`text-[11px] font-black px-2 py-0.5 rounded border ${gradeColor(r.grade)}`}>
+                            {r.grade}{r.score !== null ? ` · ${r.score}%` : ""}
+                          </span>
+                        ) : <span className="text-[11px] font-bold text-slate-400">No results yet</span>}
+                        {r.exam && <p className="text-[10px] text-slate-400 mt-0.5">{r.exam}</p>}
                       </td>
                       <td className="px-5 py-3">
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-black ${cfg.pill}`}>
-                          <Icon className="w-3.5 h-3.5" />
-                          {r.status}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3">
-                        <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
-                          {r.to}
+                          <SIcon className="w-3.5 h-3.5" /> {r.status}
                         </span>
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-end gap-1">
                           <button
-                            onClick={() => handleOpenModal(r)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
-                            title="Edit"
+                            onClick={() => openOne(r)}
+                            disabled={!years.next}
+                            aria-label={`${r.status === "Pending" ? "Promote" : "Change placement for"} ${r.name}`}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-black text-primary-700 bg-primary-50 border border-primary-100 hover:bg-primary-100 disabled:opacity-40"
                           >
-                            <Edit2 className="w-4 h-4" />
+                            {r.status === "Pending" ? "Promote" : "Change"}
                           </button>
-                          <button
-                            onClick={() => handleDelete(r.id)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {r.status !== "Pending" && (
+                            <button onClick={() => handleUndo(r)} aria-label={`Undo placement for ${r.name}`} title="Undo placement" className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50">
+                              <Undo2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
                   );
                 })}
                 {filtered.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-5 py-12 text-center text-slate-500 text-sm font-bold">
-                      No progress records found.
-                    </td>
-                  </tr>
+                  <tr><td colSpan={5} className="px-5 py-12 text-center text-slate-500 text-sm font-bold">No students match your filters.</td></tr>
                 )}
               </tbody>
             </table>
           )}
         </div>
+        <div className="px-5 py-3 border-t border-slate-100 text-xs font-bold text-slate-500 bg-slate-50/60">
+          Showing {visible.length} of {filtered.length} students{filtered.length > visible.length ? " — narrow with search or filters to see the rest" : ""}
+        </div>
       </div>
 
-      {/* Add/Edit Modal */}
-      {isModalOpen && (
+      {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-800">
-                {currentRecord ? "Edit Progress Record" : "Add Progress Record"}
+          <form onSubmit={handlePromote} className="bg-white rounded-3xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+              <h2 className="text-lg font-black text-slate-800">
+                {modal.mode === "one" ? `Place ${modal.row.name} for ${years.next}` : `Promote a class to ${years.next}`}
               </h2>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-xl transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <button type="button" onClick={() => setModal(null)} aria-label="Close" className="p-2 text-slate-400 hover:text-slate-600 rounded-xl"><X className="w-5 h-5" /></button>
             </div>
-            
-            <div className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Student Name</label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={e => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  placeholder="e.g. John Doe"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Current Grade</label>
-                  <input
-                    type="text"
-                    value={formData.from}
-                    onChange={e => setFormData({ ...formData, from: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    placeholder="e.g. Grade 10"
-                  />
+            <div className="p-6 space-y-4">
+              {formError && <p role="alert" className="text-sm font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">{formError}</p>}
+              {modal.mode === "one" ? (
+                <p className="text-sm text-slate-600">Currently in <strong>{modal.row.from}</strong>. Choosing the same class means the student repeats.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-500 uppercase">From class ({years.current})</label>
+                  <select aria-label="From class" value={fromClassId} onChange={e => setFromClassId(e.target.value)} className={field} required>
+                    <option value="">Select class...</option>
+                    {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  {fromClassId && <p className="text-[11px] font-bold text-slate-500">{classPending.length} pending student{classPending.length === 1 ? "" : "s"} will be moved.</p>}
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Next Grade</label>
-                  <input
-                    type="text"
-                    value={formData.to}
-                    onChange={e => setFormData({ ...formData, to: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    placeholder="e.g. Grade 11"
-                  />
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-500 uppercase">To class</label>
+                  <select aria-label="To class" value={toClassId} onChange={e => { setToClassId(e.target.value); setToStreamId(""); }} className={field} required>
+                    <option value="">Select...</option>
+                    {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Score (0-100)</label>
-                  <input
-                    type="number"
-                    value={formData.score}
-                    onChange={e => setFormData({ ...formData, score: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Average Grade</label>
-                  <select
-                    value={formData.avg}
-                    onChange={e => setFormData({ ...formData, avg: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  >
-                    <option value="A">A</option>
-                    <option value="B">B</option>
-                    <option value="C">C</option>
-                    <option value="D">D</option>
-                    <option value="E">E</option>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-500 uppercase">Stream</label>
+                  <select aria-label="To stream" value={toStreamId} onChange={e => setToStreamId(e.target.value)} className={field} disabled={!toClassId} required>
+                    <option value="">{toClassId ? "Select..." : "Class first"}</option>
+                    {streamsFor(toClassId).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Decision</label>
-                  <select
-                    value={formData.status}
-                    onChange={e => setFormData({ ...formData, status: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  >
-                    <option value="Promoted">Promoted</option>
-                    <option value="Pending">Pending</option>
-                    <option value="Repeat">Repeat</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Term</label>
-                  <input
-                    type="text"
-                    value={formData.term}
-                    onChange={e => setFormData({ ...formData, term: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    placeholder="e.g. Term 1"
-                  />
-                </div>
-              </div>
-
             </div>
-
-            <div className="p-5 border-t border-slate-100 bg-slate-50/50 flex justify-end gap-3">
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSave}
-                disabled={!formData.name}
-                className="px-4 py-2 text-sm font-bold text-white bg-primary-600 rounded-xl hover:bg-primary-700 transition-colors disabled:opacity-50"
-              >
-                Save Record
+            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex justify-end gap-3">
+              <button type="button" onClick={() => setModal(null)} className="px-5 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-200">Cancel</button>
+              <button type="submit" disabled={saving} className="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-primary-600 hover:bg-primary-700 disabled:opacity-50">
+                {saving ? "Saving..." : "Confirm"}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>

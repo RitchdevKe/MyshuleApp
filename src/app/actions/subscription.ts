@@ -2,10 +2,10 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getSubscriptionDetails() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const tenantId = DEFAULT_TENANT_ID;
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
@@ -21,6 +21,7 @@ export async function getSubscriptionDetails() {
 }
 
 export async function getPaymentMethods() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const tenantId = DEFAULT_TENANT_ID;
   const gateways = await prisma.paymentGateway.findMany({
     where: { tenantId }
@@ -29,6 +30,7 @@ export async function getPaymentMethods() {
 }
 
 export async function addPaymentMethod(data: { providerName: string, apiKey?: string, apiSecret?: string, paybillNumber?: string }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const tenantId = DEFAULT_TENANT_ID;
   await prisma.paymentGateway.create({
     data: {
@@ -48,6 +50,7 @@ export async function deletePaymentMethod(id: string) {
 }
 
 export async function getBillingHistory() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const tenantId = DEFAULT_TENANT_ID;
   const invoices = await prisma.invoice.findMany({
     where: { tenantId },
@@ -99,6 +102,7 @@ export async function getAvailablePlans() {
 }
 
 export async function upgradePlan(planId: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   // Plan IDs are like plan-free, plan-pro, plan-business, plan-enterprise
   const planMap: Record<string, string> = {
     'plan-free': 'Free',

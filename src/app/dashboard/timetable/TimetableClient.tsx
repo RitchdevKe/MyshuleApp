@@ -9,24 +9,51 @@ import {
 
 // â”€â”€â”€ EAT helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-function nowEAT(): Date {
-  const utc = new Date();
-  return new Date(utc.getTime() + 3 * 60 * 60 * 1000);
+// The school's clock: wall time in the tenant's timezone (Settings > School).
+type SchoolClock = { weekday: number; minutes: number; isoDate: string; dateLabel: string; timeLabel: string };
+
+let SCHOOL_TZ = "Africa/Nairobi";
+
+function schoolNow(): SchoolClock {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: SCHOOL_TZ, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short",
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find(p => p.type === t)?.value || "";
+  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
+  const hour = Number(get("hour")) % 24;
+  const minute = Number(get("minute"));
+  const h12 = (hour % 12) || 12;
+  return {
+    weekday,
+    minutes: hour * 60 + minute,
+    isoDate: `${get("year")}-${get("month")}-${get("day")}`,
+    dateLabel: `${get("day")}/${get("month")}/${get("year").slice(2)}`,
+    timeLabel: `${h12}:${String(minute).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"} ${get("timeZoneName")}`,
+  };
 }
 
-function fmtDateEAT(d: Date): string {
-  const dd   = String(d.getUTCDate()).padStart(2, "0");
-  const mm   = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const yy   = String(d.getUTCFullYear()).slice(2);
-  return `${dd}/${mm}/${yy}`;
+function toMinutes(hhmm: string | null | undefined): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || "");
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
-function fmtTimeEAT(d: Date): string {
-  const h = d.getUTCHours();
-  const m = String(d.getUTCMinutes()).padStart(2, "0");
-  const ampm = h >= 12 ? "PM" : "AM";
-  const h12  = ((h % 12) || 12);
-  return `${h12}:${m} ${ampm} EAT`;
+type CalendarContext = {
+  timezone: string;
+  term: { name: string; start: string; end: string } | null;
+  remedial: { enabled: boolean; weekends: boolean; holidays: boolean; start: string | null; end: string | null };
+};
+
+// Why there are (or are not) regular lessons right now.
+function dayStatus(clock: SchoolClock, cal: CalendarContext | undefined) {
+  const isWeekend = clock.weekday === 0 || clock.weekday === 6;
+  const outsideTerm = !!cal?.term && (clock.isoDate < cal.term.start || clock.isoDate > cal.term.end);
+  const isSchoolDay = !isWeekend && !outsideTerm;
+  const r = cal?.remedial;
+  const remedialAllowed = !!r?.enabled && ((isWeekend && r.weekends) || (!isWeekend && outsideTerm && r.holidays));
+  const rs = toMinutes(r?.start), re = toMinutes(r?.end);
+  const remedialNow = remedialAllowed && rs !== null && re !== null && clock.minutes >= rs && clock.minutes < re;
+  return { isWeekend, outsideTerm, isSchoolDay, remedialAllowed, remedialNow };
 }
 
 // â”€â”€â”€ Data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -73,32 +100,26 @@ let SCHEDULE: any[][][] = [];
 
 // â”€â”€â”€ Live time helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-function getTodayIndex(): number {
-  const eat = nowEAT();
-  const d   = eat.getUTCDay();
-  if (d === 0 || d === 6) return 0;
-  return d - 1;
+// Index into DAYS for today, or -1 when today is not a timetabled weekday.
+function getTodayIndex(clock: SchoolClock = schoolNow()): number {
+  return clock.weekday >= 1 && clock.weekday <= 5 ? clock.weekday - 1 : -1;
 }
 
-function getCurrentPeriodIndex(): number {
-  const eat  = nowEAT();
-  const mins = eat.getUTCHours() * 60 + eat.getUTCMinutes();
+function getCurrentPeriodIndex(clock: SchoolClock = schoolNow()): number {
+  const mins = clock.minutes;
   for (let i = 0; i < LESSON_PERIODS.length; i++) {
-    const lp = LESSON_PERIODS[i];
-    const full = PERIODS.find(p => p.id === lp.id)!;
+    const full = PERIODS.find(p => p.id === LESSON_PERIODS[i].id)!;
     if (mins >= full.startMin && mins < full.endMin) return i;
   }
   return -1;
 }
 
 function getPeriodProgress(): number {
-  const eat  = nowEAT();
-  const mins = eat.getUTCHours() * 60 + eat.getUTCMinutes();
-  const idx  = getCurrentPeriodIndex();
+  const clock = schoolNow();
+  const idx  = getCurrentPeriodIndex(clock);
   if (idx < 0) return 0;
-  const lp   = LESSON_PERIODS[idx];
-  const full = PERIODS.find(p => p.id === lp.id)!;
-  return Math.min(100, Math.round(((mins - full.startMin) / (full.endMin - full.startMin)) * 100));
+  const full = PERIODS.find(p => p.id === LESSON_PERIODS[idx].id)!;
+  return Math.min(100, Math.round(((clock.minutes - full.startMin) / (full.endMin - full.startMin)) * 100));
 }
 
 // â”€â”€â”€ Live Beacon â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -285,31 +306,37 @@ function LessonCell({ lesson, isCurrent, compact = false, periodLabel, periodTim
 // â”€â”€â”€ Main Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export default function TimetableClient({ initialData }: { initialData: any }) {
-  if (SUBJECTS.length === 0) {
-    SUBJECTS = initialData.SUBJECTS;
-    TEACHERS = initialData.TEACHERS;
-    CLASSES = initialData.CLASSES;
-    ROOMS = initialData.ROOMS;
-    SCHEDULE = initialData.SCHEDULE;
-  }
+  SUBJECTS = initialData.SUBJECTS;
+  TEACHERS = initialData.TEACHERS;
+  CLASSES = initialData.CLASSES;
+  ROOMS = initialData.ROOMS;
+  SCHEDULE = initialData.SCHEDULE;
+  const calendar: CalendarContext | undefined = initialData.CALENDAR;
+  SCHOOL_TZ = calendar?.timezone || "Africa/Nairobi";
   const [view, setView]                   = useState<"daily" | "weekly" | "teacher">("weekly");
-  const [selectedClassIdx, setSelectedClassIdx]   = useState(6); // Form 4A default
+  const [selectedClassIdx, setSelectedClassIdx]   = useState(0);
   const [selectedTeacherIdx, setSelectedTeacherIdx] = useState(0);
-  const [dayIdx, setDayIdx]               = useState(getTodayIndex());
-  const [now, setNow]                     = useState(nowEAT());
+  const [dayIdx, setDayIdx]               = useState(() => Math.max(0, getTodayIndex()));
+  const [now, setNow]                     = useState<SchoolClock>(() => schoolNow());
 
   useEffect(() => {
-    const id = setInterval(() => setNow(nowEAT()), 30_000);
+    const id = setInterval(() => setNow(schoolNow()), 30_000);
     return () => clearInterval(id);
   }, []);
 
-  const currentPeriodIdx = useMemo(() => getCurrentPeriodIndex(), [now]);
-  const todayIdx         = getTodayIndex();
+  const status           = dayStatus(now, calendar);
+  // Lessons are only "live" on a school day (Mon–Fri, inside the active term) during a lesson period.
+  const currentPeriodIdx = status.isSchoolDay ? getCurrentPeriodIndex(now) : -1;
+  const todayIdx         = status.isSchoolDay ? getTodayIndex(now) : -1;
+  const classesInSession = currentPeriodIdx >= 0 && todayIdx >= 0
+    ? CLASSES.map((name, c) => ({ name, c, lesson: SCHEDULE[c]?.[todayIdx]?.[currentPeriodIdx] })).filter(x => x.lesson)
+    : [];
+  const liveClassSet = new Set(classesInSession.map(x => x.c));
 
-  const todayLessons        = SCHEDULE[selectedClassIdx][dayIdx];
+  const todayLessons        = SCHEDULE[selectedClassIdx]?.[dayIdx] || [];
   const uniqueTeachersToday = useMemo(() => new Set(todayLessons.map(l => l?.teacher.id)).size, [todayLessons]);
   const freePeriods         = todayLessons.filter(l => !l).length;
-  const liveNow             = currentPeriodIdx >= 0 && dayIdx === todayIdx;
+  const liveNow             = classesInSession.length > 0;
 
   const teacherSchedule = useMemo(() => {
     const teacher = TEACHERS[selectedTeacherIdx];
@@ -325,13 +352,13 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
   }, [selectedTeacherIdx]);
 
   const teacherIsLive = useMemo(() => {
-    if (currentPeriodIdx < 0) return false;
+    if (currentPeriodIdx < 0 || todayIdx < 0) return false;
     const teacher = TEACHERS[selectedTeacherIdx];
     for (let c = 0; c < CLASSES.length; c++) {
       if (SCHEDULE[c][todayIdx][currentPeriodIdx]?.teacher.id === teacher.id) return true;
     }
     return false;
-  }, [selectedTeacherIdx, currentPeriodIdx, now]);
+  }, [selectedTeacherIdx, currentPeriodIdx, todayIdx]);
 
   return (
     <div className="max-w-[1400px] mx-auto space-y-6 pb-16 pt-2">
@@ -342,9 +369,19 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
           <h1 className="text-3xl font-black text-slate-800 tracking-tight">Master Timetable</h1>
           <div className="text-sm text-slate-500 font-medium mt-1 flex items-center gap-2">
             View and manage class schedules.
-            <span className="text-xs font-black text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
-              {fmtDateEAT(now)} Â· {fmtTimeEAT(now)}
+            <span suppressHydrationWarning className="text-xs font-black text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
+              {now.dateLabel} · {now.timeLabel}
             </span>
+            {!status.isSchoolDay && (
+              <span className="text-xs font-black text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+                {status.isWeekend ? "Weekend — no regular classes" : `School holiday — outside ${calendar?.term?.name || "term"}`}
+              </span>
+            )}
+            {status.remedialAllowed && calendar?.remedial.start && (
+              <span className={`text-xs font-black px-2.5 py-1 rounded-lg border ${status.remedialNow ? "text-amber-800 bg-amber-100 border-amber-300" : "text-amber-700 bg-amber-50 border-amber-200"}`}>
+                {status.remedialNow ? "Remedial session time" : "Remedial window"} {calendar.remedial.start}–{calendar.remedial.end}
+              </span>
+            )}
             {liveNow && (
               <span className="flex items-center gap-1.5 text-xs font-black text-white bg-red-500 px-2.5 py-1 rounded-lg shadow-md shadow-red-500/20">
                 <LiveBeacon small /> Classes in session
@@ -356,6 +393,31 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
           <Download className="w-4 h-4" /> Export PDF
         </button>
       </div>
+
+      {/* Every class currently in a lesson gets a LIVE button */}
+      {classesInSession.length > 0 && (
+        <div className="bg-white/80 backdrop-blur-xl border border-red-200 rounded-2xl p-4 shadow-sm">
+          <p className="text-xs font-black text-red-600 uppercase tracking-wider mb-3 flex items-center gap-2">
+            <LiveBeacon small /> Live now · {LESSON_PERIODS[currentPeriodIdx]?.label} · {classesInSession.length} class{classesInSession.length !== 1 ? "es" : ""} in session
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {classesInSession.map(({ name, c, lesson }) => (
+              <button
+                key={c}
+                onClick={() => { setSelectedClassIdx(c); setDayIdx(todayIdx); setView("daily"); }}
+                aria-label={`Open live class ${name}`}
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold transition-all hover:-translate-y-0.5 ${selectedClassIdx === c && view !== "teacher" ? "border-red-400 bg-red-50 ring-2 ring-red-200" : "border-slate-200 bg-white hover:border-red-300"}`}
+              >
+                <span className="flex items-center gap-1 bg-red-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> LIVE
+                </span>
+                <span className="font-black text-slate-800">{name}</span>
+                <span className="text-slate-500">{lesson.subject.name} · {lesson.teacher.short}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* â”€â”€ Stats Bar â”€â”€ */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -406,7 +468,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
               onChange={e => setSelectedClassIdx(Number(e.target.value))}
               className="text-sm font-bold text-slate-800 bg-transparent outline-none cursor-pointer w-full"
             >
-              {CLASSES.map((c, i) => <option key={c} value={i}>{c}</option>)}
+              {CLASSES.map((c, i) => <option key={c} value={i}>{liveClassSet.has(i) ? `● LIVE · ${c}` : c}</option>)}
             </select>
           </div>
         )}
@@ -464,7 +526,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
             </button>
             
             {/* Today jump button */}
-            {dayIdx !== todayIdx && (
+            {todayIdx >= 0 && dayIdx !== todayIdx && (
               <button
                 onClick={() => setDayIdx(todayIdx)}
                 className="ml-2 flex items-center gap-1.5 px-4 py-2 text-xs font-black text-primary-900 bg-primary-50 border border-primary-200 rounded-xl hover:bg-primary-100 transition-colors shadow-sm"
@@ -699,7 +761,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
           }`}>
             <div className="relative">
               <div className="w-16 h-16 rounded-2xl bg-primary-900 flex items-center justify-center text-white font-black text-2xl shadow-lg border-2 border-white">
-                {TEACHERS[selectedTeacherIdx].name.split(" ").map(w => w[0]).join("")}
+                {TEACHERS[selectedTeacherIdx].name.split(" ").map((w: string) => w[0]).join("")}
               </div>
               {teacherIsLive && (
                 <div className="absolute -top-1.5 -right-1.5 bg-white rounded-full p-1 shadow-sm">

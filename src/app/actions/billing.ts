@@ -1,10 +1,10 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getBillingOverview() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const tenant = await prisma.tenant.findUnique({
     where: { id: DEFAULT_TENANT_ID }
   });
@@ -25,6 +25,7 @@ export async function getBillingOverview() {
 }
 
 export async function getInvoices() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const invoices = await prisma.invoice.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { issueDate: 'desc' },
@@ -33,6 +34,7 @@ export async function getInvoices() {
 }
 
 export async function getModuleSubscriptions() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const allModules = await prisma.systemModule.findMany({
     orderBy: { name: 'asc' },
   });
@@ -43,6 +45,7 @@ export async function getModuleSubscriptions() {
 }
 
 export async function getUsageStats() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const studentCount = await prisma.student.count({
     where: { tenantId: DEFAULT_TENANT_ID },
   });
@@ -56,6 +59,7 @@ export async function getUsageStats() {
 }
 
 export async function updatePlan(planName: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   await prisma.tenant.update({
     where: { id: DEFAULT_TENANT_ID },
     data: { subscriptionPlan: planName }
@@ -65,6 +69,7 @@ export async function updatePlan(planName: string) {
 }
 
 export async function activateModule(moduleId: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const existingSub = await prisma.tenantSubscription.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, moduleId }
   });
@@ -83,6 +88,7 @@ export async function activateModule(moduleId: string) {
 }
 
 export async function deactivateModule(moduleId: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const existingSub = await prisma.tenantSubscription.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, moduleId }
   });
@@ -97,6 +103,7 @@ export async function deactivateModule(moduleId: string) {
 }
 
 export async function createInvoice(data: any) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const invoiceNumber = `INV-${Date.now()}`;
   await prisma.invoice.create({
     data: {
@@ -115,6 +122,7 @@ export async function createInvoice(data: any) {
 }
 
 export async function recordPayment(data: any) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const amount = parseFloat(data.amount);
   
   // 1. Create the Payment record

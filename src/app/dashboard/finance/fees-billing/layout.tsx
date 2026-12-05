@@ -1,12 +1,11 @@
 import React from "react";
 import { NavTabs } from "./NavTabs";
 import { headers } from "next/headers";
-import { getSession } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export default async function FeesBillingLayout({ children }: { children: React.ReactNode }) {
-  const session = await getSession();
-  const tenantId = session?.tenantId || "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+  const tenantId = await requireTenantId();
   
   // Calculate top bar metrics
   const invoices = await prisma.invoice.aggregate({

@@ -2,12 +2,12 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 // --- Policies ---
 
 export async function getPolicies() {
+  const TENANT_ID = await requireTenantId();
   return await prisma.securityPolicy.findMany({
     where: { tenantId: TENANT_ID },
     orderBy: { createdAt: "desc" },
@@ -15,6 +15,7 @@ export async function getPolicies() {
 }
 
 export async function createPolicy(data: { name: string; description: string; scope: string }) {
+  const TENANT_ID = await requireTenantId();
   await prisma.securityPolicy.create({
     data: {
       tenantId: TENANT_ID,
@@ -28,6 +29,7 @@ export async function createPolicy(data: { name: string; description: string; sc
 }
 
 export async function togglePolicyStatus(id: string, currentStatus: string) {
+  const TENANT_ID = await requireTenantId();
   const newStatus = currentStatus === "Active" ? "Inactive" : "Active";
   await prisma.securityPolicy.update({
     where: { id, tenantId: TENANT_ID },
@@ -39,6 +41,7 @@ export async function togglePolicyStatus(id: string, currentStatus: string) {
 // --- Rules ---
 
 export async function getRules() {
+  const TENANT_ID = await requireTenantId();
   return await prisma.authorizationRule.findMany({
     where: { tenantId: TENANT_ID },
     orderBy: { createdAt: "desc" },
@@ -46,6 +49,7 @@ export async function getRules() {
 }
 
 export async function createRule(data: { action: string; trigger: string; approver: string }) {
+  const TENANT_ID = await requireTenantId();
   await prisma.authorizationRule.create({
     data: {
       tenantId: TENANT_ID,
@@ -59,6 +63,7 @@ export async function createRule(data: { action: string; trigger: string; approv
 }
 
 export async function toggleRuleStatus(id: string, currentStatus: string) {
+  const TENANT_ID = await requireTenantId();
   const newStatus = currentStatus === "Active" ? "Inactive" : "Active";
   await prisma.authorizationRule.update({
     where: { id, tenantId: TENANT_ID },

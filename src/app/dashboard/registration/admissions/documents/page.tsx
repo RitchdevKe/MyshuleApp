@@ -6,8 +6,7 @@ import {
   XCircle, Eye, Download, Upload, FileText, FileBadge,
   FileCheck, ChevronLeft, ChevronRight, AlertTriangle, Trash2
 } from "lucide-react";
-import { getStudentDocuments, uploadStudentDocument, deleteStudentDocument } from "@/app/actions/documents";
-import { getStudentsDirectory } from "@/app/actions/students";
+import { getStudentDocuments, uploadStudentDocument, deleteStudentDocument, setDocumentStatus, getDocumentStudents } from "@/app/actions/documents";
 
 const DOC_ICONS: Record<string, React.ElementType> = {
   "Birth Certificate":    FileBadge,
@@ -40,81 +39,77 @@ export default function DocumentsPage() {
   const [uploading, setUploading] = useState(false);
 
   const [viewDoc, setViewDoc] = useState<string | null>(null);
-
-  // We mock statuses in local state since DB doesn't have it
-  const [statusMap, setStatusMap] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     fetchDocs();
-    getStudentsDirectory().then(res => {
-      if (res.success) {
-        setStudents(res.data);
-      }
-    });
   }, []);
 
-  const fetchDocs = () => {
-    setLoading(true);
-    getStudentDocuments().then(res => {
-      if (res.success) {
-        const mapped = res.data.map((d: any) => {
-          return {
-            id: d.id,
-            student: `${d.student?.firstName} ${d.student?.lastName}`,
-            adm: d.student?.admissionNumber,
-            docType: d.documentType,
-            uploaded: new Date(d.uploadedAt).toLocaleDateString(),
-            verifiedBy: "Admin",
-            status: "Verified",
-            size: "1.0 MB",
-            initials: `${d.student?.firstName?.[0] || ""}${d.student?.lastName?.[0] || ""}`.toUpperCase(),
-            fileUrl: d.fileUrl || "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
-          };
-        });
-        setDocsData(mapped);
-      }
-      setLoading(false);
-    });
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
+
+  const fetchDocs = async () => {
+    const res = await getStudentDocuments();
+    setLoading(false);
+    if (!res.success) { setError(res.error || "Failed to load documents."); return; }
+    setDocsData(res.data.map((d: any) => ({
+      id: d.id,
+      student: `${d.student?.firstName} ${d.student?.lastName}`,
+      adm: d.student?.admissionNumber,
+      docType: d.documentType,
+      title: d.title,
+      uploaded: new Date(d.uploadedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }),
+      status: d.status,
+      initials: `${d.student?.firstName?.[0] || ""}${d.student?.lastName?.[0] || ""}`.toUpperCase(),
+      fileUrl: d.fileUrl,
+    })));
+  };
+
+  const openUpload = async () => {
+    setFormError("");
+    setIsUploadModalOpen(true);
+    if (students.length === 0) {
+      const res = await getDocumentStudents();
+      if (res.success) setStudents(res.data);
+    }
   };
 
   const handleUpload = async () => {
-    if (!uploadForm.studentId || !uploadForm.fileUrl) {
-      alert("Please select a student and provide a file URL.");
-      return;
-    }
+    setFormError("");
+    if (!uploadForm.studentId || !uploadForm.fileUrl.trim()) { setFormError("Select a student and enter the document link."); return; }
     setUploading(true);
     const res = await uploadStudentDocument(uploadForm);
-    if (res.success) {
-      setIsUploadModalOpen(false);
-      setUploadForm({ studentId: "", documentType: "Birth Certificate", fileUrl: "" });
-      fetchDocs();
-    } else {
-      alert("Failed to upload document.");
-    }
     setUploading(false);
+    if (!res.success) { setFormError(res.error || "Failed to save the document."); return; }
+    setIsUploadModalOpen(false);
+    setUploadForm({ studentId: "", documentType: "Birth Certificate", fileUrl: "" });
+    flash("Document added (pending verification).");
+    fetchDocs();
   };
 
-  const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this document?")) {
-      const res = await deleteStudentDocument(id);
-      if (res.success) {
-        setDocsData(docsData.filter(d => d.id !== id));
-      } else {
-        alert("Failed to delete document.");
-      }
-    }
+  const handleDelete = async (d: any) => {
+    if (!confirm(`Delete ${d.docType} for ${d.student}?`)) return;
+    const res = await deleteStudentDocument(d.id);
+    if (!res.success) { setError(res.error || "Failed to delete document."); return; }
+    setDocsData(prev => prev.filter(x => x.id !== d.id));
+    flash("Document deleted.");
   };
 
-  const changeStatus = (id: string, newStatus: string) => {
-    setStatusMap(prev => ({ ...prev, [id]: newStatus }));
+  const changeStatus = async (id: string, newStatus: string) => {
+    const prev = docsData;
+    setDocsData(list => list.map(d => d.id === id ? { ...d, status: newStatus } : d));
+    const res = await setDocumentStatus(id, newStatus);
+    if (!res.success) { setDocsData(prev); setError(res.error || "Failed to update status."); return; }
+    setError("");
+    flash(`Marked ${newStatus.toLowerCase()}.`);
   };
 
-  const getDocStatus = (doc: any) => {
-    return statusMap[doc.id] || doc.status;
-  };
+  const getDocStatus = (doc: any) => doc.status;
 
   const filtered = docsData.filter(d => {
-    const matchSearch = !search || d.student.toLowerCase().includes(search.toLowerCase()) || d.docType.toLowerCase().includes(search.toLowerCase());
+    const q = search.trim().toLowerCase();
+    const matchSearch = !q || [d.student, d.adm, d.docType, d.title].some((v: string) => (v || "").toLowerCase().includes(q));
     const currentStatus = getDocStatus(d);
     const matchFilter = filter === "All" || currentStatus === filter;
     return matchSearch && matchFilter;
@@ -158,6 +153,7 @@ export default function DocumentsPage() {
             <input
               type="text"
               placeholder="Search by student or document..."
+              aria-label="Search documents"
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:bg-white w-72 transition-all"
@@ -165,18 +161,24 @@ export default function DocumentsPage() {
           </div>
           <div className="flex items-center gap-3">
             <select
+              aria-label="Filter by status"
               value={filter}
               onChange={e => setFilter(e.target.value)}
               className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all"
             >
               {FILTERS.map(f => <option key={f} value={f}>{f === "All" ? "All Status" : f}</option>)}
             </select>
-            <button onClick={() => setIsUploadModalOpen(true)} className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 hover:bg-primary-800 text-white text-sm font-black rounded-xl shadow-md transition-all">
-              <Upload className="w-4 h-4" /> Upload Document
+            <button onClick={openUpload} className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 hover:bg-primary-800 text-white text-sm font-black rounded-xl shadow-md transition-all">
+              <Upload className="w-4 h-4" /> Add Document
             </button>
           </div>
         </div>
 
+        {(error || notice) && (
+          <div role={error ? "alert" : "status"} className={`px-5 py-2.5 text-sm font-bold border-b ${error ? "bg-red-50 text-red-700 border-red-100" : "bg-emerald-50 text-emerald-700 border-emerald-100"}`}>
+            {error || notice}
+          </div>
+        )}
         <div className="overflow-x-auto min-h-[400px]">
           {loading ? (
              <div className="p-8 text-center text-slate-500 text-sm font-bold">Loading...</div>
@@ -217,7 +219,7 @@ export default function DocumentsPage() {
                           </div>
                           <div>
                             <p className="font-bold text-sm text-slate-800 leading-tight">{d.docType}</p>
-                            <p className="text-[10px] font-bold text-slate-400 mt-0.5">{d.size} &bull; PDF</p>
+                            <p className="text-[10px] font-bold text-slate-400 mt-0.5 truncate max-w-[220px]" title={d.fileUrl}>{d.title !== d.docType ? `${d.title} · ` : ""}{(() => { try { return new URL(d.fileUrl).hostname; } catch { return "link"; } })()}</p>
                           </div>
                         </div>
                       </td>
@@ -234,12 +236,13 @@ export default function DocumentsPage() {
                       </td>
                       <td className="px-5 py-3.5">
                         <p className="text-xs font-bold text-slate-600">{d.uploaded}</p>
-                        <p className="text-[10px] font-medium text-slate-400">by Admin</p>
+
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="flex flex-col items-start gap-1">
-                          <select 
-                            value={currentStatus} 
+                          <select
+                            aria-label={`Status of ${d.docType} for ${d.student}`}
+                            value={currentStatus}
                             onChange={(e) => changeStatus(d.id, e.target.value)}
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase tracking-wide cursor-pointer focus:outline-none appearance-none ${statusPill}`}
                           >
@@ -247,22 +250,18 @@ export default function DocumentsPage() {
                             <option value="Pending">Pending</option>
                             <option value="Rejected">Rejected</option>
                           </select>
-                          {d.verifiedBy !== "—" && currentStatus === "Verified" && (
-                            <span className="text-[9px] font-bold text-slate-400 ml-1">
-                              by {d.verifiedBy}
-                            </span>
-                          )}
+
                         </div>
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={() => setViewDoc(d.fileUrl)} className="p-1.5 rounded-lg text-primary-600 hover:bg-primary-50 transition-colors" title="View Document">
+                        <div className="flex items-center justify-end gap-1">
+                          <button onClick={() => setViewDoc(d.fileUrl)} aria-label={`View ${d.docType} for ${d.student}`} className="p-1.5 rounded-lg text-primary-600 hover:bg-primary-50 transition-colors" title="View Document">
                             <Eye className="w-4 h-4" />
                           </button>
-                          <a href={d.fileUrl} download target="_blank" rel="noreferrer" className="p-1.5 rounded-lg text-slate-500 hover:text-primary-600 hover:bg-primary-50 transition-colors inline-block" title="Download">
+                          <a href={d.fileUrl} target="_blank" rel="noreferrer" aria-label={`Open ${d.docType} for ${d.student} in a new tab`} className="p-1.5 rounded-lg text-slate-500 hover:text-primary-600 hover:bg-primary-50 transition-colors inline-block" title="Open in new tab">
                             <Download className="w-4 h-4" />
                           </a>
-                          <button onClick={() => handleDelete(d.id)} className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors" title="Delete">
+                          <button onClick={() => handleDelete(d)} aria-label={`Delete ${d.docType} for ${d.student}`} className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors" title="Delete">
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
@@ -273,7 +272,7 @@ export default function DocumentsPage() {
                 {filtered.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-5 py-12 text-center text-slate-500 text-sm font-bold">
-                      No documents found matching your criteria.
+                      {docsData.length === 0 ? "No documents yet. Use Add Document to attach one." : "No documents found matching your criteria."}
                     </td>
                   </tr>
                 )}
@@ -287,15 +286,17 @@ export default function DocumentsPage() {
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-xl w-full max-w-md overflow-hidden">
             <div className="p-6 border-b border-slate-100 flex justify-between items-center">
-              <h3 className="text-lg font-bold text-slate-800">Upload Document</h3>
-              <button onClick={() => setIsUploadModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <h3 className="text-lg font-bold text-slate-800">Add Document</h3>
+              <button onClick={() => setIsUploadModalOpen(false)} aria-label="Close" className="text-slate-400 hover:text-slate-600">
                 <XCircle className="w-5 h-5" />
               </button>
             </div>
             <div className="p-6 space-y-4">
+              {formError && <p role="alert" className="text-sm font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">{formError}</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Student</label>
-                <select 
+                <select
+                  aria-label="Student"
                   value={uploadForm.studentId}
                   onChange={e => setUploadForm({...uploadForm, studentId: e.target.value})}
                   className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-500 outline-none"
@@ -308,7 +309,8 @@ export default function DocumentsPage() {
               </div>
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Document Type</label>
-                <select 
+                <select
+                  aria-label="Document type"
                   value={uploadForm.documentType}
                   onChange={e => setUploadForm({...uploadForm, documentType: e.target.value})}
                   className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-500 outline-none"
@@ -317,9 +319,11 @@ export default function DocumentsPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">File URL</label>
-                <input 
-                  type="text" 
+                <label className="block text-sm font-bold text-slate-700 mb-1">Document link</label>
+                <p className="text-[11px] text-slate-400 mb-1">Paste a link to the scanned file (e.g. Google Drive or OneDrive share link).</p>
+                <input
+                  type="url"
+                  aria-label="Document link"
                   value={uploadForm.fileUrl}
                   onChange={e => setUploadForm({...uploadForm, fileUrl: e.target.value})}
                   placeholder="https://example.com/file.pdf"
@@ -328,18 +332,18 @@ export default function DocumentsPage() {
               </div>
             </div>
             <div className="p-6 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
-              <button 
-                onClick={() => setIsUploadModalOpen(false)} 
+              <button
+                onClick={() => setIsUploadModalOpen(false)}
                 className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-xl transition-colors"
               >
                 Cancel
               </button>
-              <button 
+              <button
                 onClick={handleUpload}
                 disabled={uploading}
                 className="px-4 py-2 text-sm font-bold text-white bg-primary-600 hover:bg-primary-700 rounded-xl transition-colors disabled:opacity-50 flex items-center gap-2"
               >
-                {uploading ? "Uploading..." : "Upload"}
+                {uploading ? "Saving..." : "Add Document"}
               </button>
             </div>
           </div>

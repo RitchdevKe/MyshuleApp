@@ -1,8 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "138dbb08-0e57-412f-b813-cfa271cd418c";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface FinancialOverviewData {
   metrics: {
@@ -76,6 +75,7 @@ export interface FilterOptions {
 }
 
 async function getTenantId(): Promise<string> {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const tenant = await prisma.tenant.findFirst({ select: { id: true } });
     return tenant?.id || DEFAULT_TENANT_ID;

@@ -34,7 +34,11 @@ export default function RemedialClient({ settings }: { settings: any }) {
 
   const handleSave = () => {
     startTransition(async () => {
-      await updateAcademicSettings(formData);
+      const res = await updateAcademicSettings(formData);
+      if (!res?.success) {
+        alert(res?.error || "Failed to save settings");
+        return;
+      }
       router.refresh();
       showToast("Remedial class settings saved!");
     });

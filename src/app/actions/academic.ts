@@ -2,11 +2,10 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-// TODO: Replace with real tenant ID from auth context
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2"; 
+import { requireTenantId } from "@/lib/tenant"; 
 
 export async function getAcademicYears() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.academicYear.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { startDate: "desc" },
@@ -18,113 +17,193 @@ export async function getAcademicYears() {
   });
 }
 
+const CALENDAR_PATHS = [
+  "/dashboard/settings/academic/calendar",
+  "/dashboard/settings/academic/setup",
+  "/dashboard/registration/school-structure/academic",
+  "/dashboard/academics/curriculum/calendar",
+  "/dashboard/academics/scheduling/calendar",
+];
+
+function revalidateCalendar() {
+  for (const p of CALENDAR_PATHS) revalidatePath(p);
+}
+
+function validatePeriod(data: { name?: string; startDate?: Date | string; endDate?: Date | string }) {
+  if (!String(data.name || "").trim()) return "Name is required.";
+  const start = new Date(data.startDate as any);
+  const end = new Date(data.endDate as any);
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) return "Valid start and end dates are required.";
+  if (end <= start) return "End date must be after the start date.";
+  return null;
+}
+
 export async function createAcademicYear(data: { name: string; startDate: Date; endDate: Date }) {
-  const result = await prisma.academicYear.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      name: data.name,
-      startDate: data.startDate,
-      endDate: data.endDate,
-    }
-  });
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true, id: result.id };
+  try {
+    const tenantId = await requireTenantId();
+    const invalid = validatePeriod(data);
+    if (invalid) return { success: false, error: invalid };
+    const result = await prisma.academicYear.create({
+      data: {
+        tenantId,
+        name: data.name.trim(),
+        startDate: new Date(data.startDate),
+        endDate: new Date(data.endDate),
+      },
+    });
+    revalidateCalendar();
+    return { success: true, id: result.id };
+  } catch (error: any) {
+    console.error("createAcademicYear error:", error);
+    return { success: false, error: "Failed to create academic year." };
+  }
 }
 
 export async function createAcademicTerm(data: { academicYearId: string; name: string; startDate: Date; endDate: Date }) {
-  const result = await prisma.academicTerm.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      academicYearId: data.academicYearId,
-      name: data.name,
-      startDate: data.startDate,
-      endDate: data.endDate,
+  try {
+    const tenantId = await requireTenantId();
+    const invalid = validatePeriod(data);
+    if (invalid) return { success: false, error: invalid };
+    const year = await prisma.academicYear.findFirst({ where: { id: data.academicYearId, tenantId } });
+    if (!year) return { success: false, error: "Academic year not found." };
+    const start = new Date(data.startDate);
+    const end = new Date(data.endDate);
+    if (start < year.startDate || end > year.endDate) {
+      return { success: false, error: `Term dates must fall within ${year.name}.` };
     }
-  });
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true, id: result.id };
+    const result = await prisma.academicTerm.create({
+      data: { tenantId, academicYearId: year.id, name: data.name.trim(), startDate: start, endDate: end },
+    });
+    revalidateCalendar();
+    return { success: true, id: result.id };
+  } catch (error: any) {
+    console.error("createAcademicTerm error:", error);
+    return { success: false, error: "Failed to create term." };
+  }
 }
 
 export async function setActiveAcademicYear(id: string) {
-  // First set all years to false
-  await prisma.academicYear.updateMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    data: { isActiveYear: false }
-  });
-  
-  // Set the target to true
-  await prisma.academicYear.update({
-    where: { id },
-    data: { isActiveYear: true }
-  });
-  
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const year = await prisma.academicYear.findFirst({ where: { id, tenantId } });
+    if (!year) return { success: false, error: "Academic year not found." };
+    await prisma.$transaction([
+      prisma.academicYear.updateMany({ where: { tenantId }, data: { isActiveYear: false } }),
+      prisma.academicYear.update({ where: { id: year.id }, data: { isActiveYear: true } }),
+    ]);
+    revalidateCalendar();
+    return { success: true };
+  } catch (error: any) {
+    console.error("setActiveAcademicYear error:", error);
+    return { success: false, error: "Failed to set the active year." };
+  }
 }
 
 export async function setActiveAcademicTerm(id: string) {
-  // First set all terms to false
-  await prisma.academicTerm.updateMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    data: { isActiveTerm: false }
-  });
-  
-  // Set the target to true
-  await prisma.academicTerm.update({
-    where: { id },
-    data: { isActiveTerm: true }
-  });
-  
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const term = await prisma.academicTerm.findFirst({ where: { id, tenantId } });
+    if (!term) return { success: false, error: "Term not found." };
+    await prisma.$transaction([
+      prisma.academicTerm.updateMany({ where: { tenantId }, data: { isActiveTerm: false } }),
+      prisma.academicTerm.update({ where: { id: term.id }, data: { isActiveTerm: true } }),
+    ]);
+    revalidateCalendar();
+    return { success: true };
+  } catch (error: any) {
+    console.error("setActiveAcademicTerm error:", error);
+    return { success: false, error: "Failed to set the active term." };
+  }
 }
 
 export async function updateAcademicYear(id: string, data: { name: string; startDate: Date; endDate: Date }) {
-  await prisma.academicYear.update({
-    where: { id },
-    data: {
-      name: data.name,
-      startDate: data.startDate,
-      endDate: data.endDate,
-    }
-  });
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const invalid = validatePeriod(data);
+    if (invalid) return { success: false, error: invalid };
+    const res = await prisma.academicYear.updateMany({
+      where: { id, tenantId },
+      data: { name: data.name.trim(), startDate: new Date(data.startDate), endDate: new Date(data.endDate) },
+    });
+    if (res.count === 0) return { success: false, error: "Academic year not found." };
+    revalidateCalendar();
+    return { success: true };
+  } catch (error: any) {
+    console.error("updateAcademicYear error:", error);
+    return { success: false, error: "Failed to update academic year." };
+  }
 }
 
 export async function deleteAcademicYear(id: string) {
-  await prisma.academicYear.delete({ where: { id } });
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const year = await prisma.academicYear.findFirst({
+      where: { id, tenantId },
+      include: { _count: { select: { terms: true, enrollments: true, feeStructures: true, allocations: true } } },
+    });
+    if (!year) return { success: false, error: "Academic year not found." };
+    if (year.isActiveYear) return { success: false, error: "You cannot delete the active academic year. Set another year active first." };
+    const c = year._count;
+    if (c.terms || c.enrollments || c.feeStructures || c.allocations) {
+      return {
+        success: false,
+        error: `Cannot delete ${year.name}: it still has ${c.terms} term(s), ${c.enrollments} enrollment(s), ${c.feeStructures} fee structure(s) and ${c.allocations} subject allocation(s). Remove those first.`,
+      };
+    }
+    await prisma.academicYear.delete({ where: { id: year.id } });
+    revalidateCalendar();
+    return { success: true };
+  } catch (error: any) {
+    console.error("deleteAcademicYear error:", error);
+    return { success: false, error: "Failed to delete academic year." };
+  }
 }
 
 export async function updateAcademicTerm(id: string, data: { name: string; startDate: Date; endDate: Date }) {
-  await prisma.academicTerm.update({
-    where: { id },
-    data: {
-      name: data.name,
-      startDate: data.startDate,
-      endDate: data.endDate,
-    }
-  });
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const invalid = validatePeriod(data);
+    if (invalid) return { success: false, error: invalid };
+    const res = await prisma.academicTerm.updateMany({
+      where: { id, tenantId },
+      data: { name: data.name.trim(), startDate: new Date(data.startDate), endDate: new Date(data.endDate) },
+    });
+    if (res.count === 0) return { success: false, error: "Term not found." };
+    revalidateCalendar();
+    return { success: true };
+  } catch (error: any) {
+    console.error("updateAcademicTerm error:", error);
+    return { success: false, error: "Failed to update term." };
+  }
 }
 
 export async function deleteAcademicTerm(id: string) {
-  await prisma.academicTerm.delete({ where: { id } });
-  revalidatePath("/dashboard/settings/academic/calendar");
-  revalidatePath("/dashboard/registration/school-structure/academic");
-  return { success: true };
+  try {
+    const tenantId = await requireTenantId();
+    const term = await prisma.academicTerm.findFirst({
+      where: { id, tenantId },
+      include: { _count: { select: { exams: true, invoices: true, attendanceRegisters: true } } },
+    });
+    if (!term) return { success: false, error: "Term not found." };
+    if (term.isActiveTerm) return { success: false, error: "You cannot delete the active term. Set another term active first." };
+    const c = term._count;
+    if (c.exams || c.invoices || c.attendanceRegisters) {
+      return {
+        success: false,
+        error: `Cannot delete ${term.name}: it has ${c.exams} exam(s), ${c.invoices} invoice(s) and ${c.attendanceRegisters} attendance register(s) linked to it.`,
+      };
+    }
+    await prisma.academicTerm.delete({ where: { id: term.id } });
+    revalidateCalendar();
+    return { success: true };
+  } catch (error: any) {
+    console.error("deleteAcademicTerm error:", error);
+    return { success: false, error: "Failed to delete term." };
+  }
 }
+
 export async function getSubjects() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.subject.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { name: "asc" }
@@ -132,6 +211,7 @@ export async function getSubjects() {
 }
 
 export async function createSubject(data: { name: string; code: string; isCoreSubject: boolean }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const result = await prisma.subject.create({
     data: {
       tenantId: DEFAULT_TENANT_ID,
@@ -149,6 +229,7 @@ export async function deleteSubject(id: string) {
 }
 
 export async function getGradingScales() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.gradingScale.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     include: {
@@ -160,6 +241,7 @@ export async function getGradingScales() {
 }
 
 export async function createGradingScale(data: { name: string; scaleType: any }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const result = await prisma.gradingScale.create({
     data: {
       tenantId: DEFAULT_TENANT_ID,
@@ -185,6 +267,7 @@ export async function deleteGradingScale(id: string) {
 }
 
 export async function getCurriculumLayoutStats() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const totalSubjects = await prisma.subject.count({
       where: { tenantId: DEFAULT_TENANT_ID }
@@ -215,6 +298,7 @@ export async function getCurriculumLayoutStats() {
 }
 
 export async function getTeachingLayoutStats() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const totalTeachers = await prisma.staff.count({
       where: { tenantId: DEFAULT_TENANT_ID, department: "ACADEMICS" }
@@ -260,6 +344,7 @@ export async function getAssessmentLayoutStats() {
 }
 
 export async function getSchedulingLayoutStats() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const totalTerms = await prisma.academicTerm.count({
       where: { tenantId: DEFAULT_TENANT_ID }

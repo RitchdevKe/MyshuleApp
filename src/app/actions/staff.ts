@@ -2,9 +2,10 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function getStaff() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.staff.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     include: {
@@ -22,6 +23,7 @@ export async function getStaff() {
 }
 
 export async function getRoles() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   let roles = await prisma.role.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { name: 'asc' }
@@ -53,6 +55,7 @@ export async function createStaff(data: {
   employeeNumber: string;
   roleId: string;
 }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   // 1. Create User
   const user = await prisma.user.create({
     data: {
@@ -98,6 +101,7 @@ export async function suspendStaff(id: string) {
 }
 
 export async function createRole(name: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const role = await prisma.role.create({
     data: {
       tenantId: DEFAULT_TENANT_ID,

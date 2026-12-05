@@ -38,7 +38,7 @@ export default function AttendanceLayout({
 
   const tabs = [
     { id: "overview", label: "Overview", icon: BarChart3 },
-    { id: "daily", label: "Daily Attendance", icon: CheckCircle2 },
+    { id: "daily", label: "Morning Roll Call", icon: CheckCircle2 },
     { id: "leave", label: "Leave", icon: CalendarX },
     { id: "students", label: "Students", icon: Users },
     { id: "reports", label: "Reports", icon: BarChart3 },

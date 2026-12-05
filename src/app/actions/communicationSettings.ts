@@ -3,11 +3,11 @@
 import prisma from "@/lib/prisma";
 import { MessageChannel } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 // --- CHANNELS ---
 export async function getCommunicationSettings() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   let settings = await prisma.communicationSettings.findUnique({
     where: { tenantId: DEFAULT_TENANT_ID }
   });
@@ -21,6 +21,7 @@ export async function getCommunicationSettings() {
 }
 
 export async function updateCommunicationSettings(data: any) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   await prisma.communicationSettings.update({
     where: { tenantId: DEFAULT_TENANT_ID },
     data
@@ -31,6 +32,7 @@ export async function updateCommunicationSettings(data: any) {
 
 // --- TEMPLATES ---
 export async function getMessageTemplates() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.messageTemplate.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     orderBy: { name: 'asc' }
@@ -38,6 +40,7 @@ export async function getMessageTemplates() {
 }
 
 export async function createMessageTemplate(data: { name: string, channel: MessageChannel }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const t = await prisma.messageTemplate.create({
     data: {
       tenantId: DEFAULT_TENANT_ID,
@@ -62,6 +65,7 @@ export async function updateMessageTemplate(id: string, data: any) {
 
 // --- TRIGGERS ---
 export async function getCommunicationTriggers() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   return await prisma.communicationTrigger.findMany({
     where: { tenantId: DEFAULT_TENANT_ID },
     include: { template: true },
@@ -94,6 +98,7 @@ export async function deleteMessageTemplate(id: string) {
 }
 
 export async function seedTriggersIfEmpty() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const count = await prisma.communicationTrigger.count({
     where: { tenantId: DEFAULT_TENANT_ID }
   });

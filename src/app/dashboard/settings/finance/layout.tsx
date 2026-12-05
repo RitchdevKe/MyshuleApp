@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Calculator, BookOpen, ShieldAlert, Save, CreditCard } from "lucide-react";
+import { Calculator, BookOpen, ShieldAlert, CreditCard } from "lucide-react";
 
 export default function FinanceSettingsLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -26,12 +26,6 @@ export default function FinanceSettingsLayout({ children }: { children: React.Re
           <p className="text-sm text-primary-100 font-medium mt-1">
             Configure the financial engine: fee structures, accounts, and controls.
           </p>
-        </div>
-        <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-5 py-2.5 bg-white text-primary-900 rounded-xl font-bold text-sm hover:bg-primary-50 transition-colors shadow-sm">
-              <Save className="w-4 h-4" />
-              Save Changes
-            </button>
         </div>
       </div>
 

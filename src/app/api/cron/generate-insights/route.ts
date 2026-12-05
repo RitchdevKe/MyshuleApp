@@ -1,68 +1,63 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { getDailyBriefData } from "@/lib/api/modules/dashboard";
 
-const apiKey = process.env.GEMINI_API_KEY;
-if (!apiKey) {
-  console.error("GEMINI_API_KEY is not set.");
-}
-const genAI = new GoogleGenerativeAI(apiKey!);
-
-export async function GET(request: Request) {
+export async function GET() {
   try {
-    const tenants = await prisma.tenant.findMany();
-    
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json({ success: false, error: "GEMINI_API_KEY is not set" }, { status: 500 });
+    }
+
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const model = genAI.getGenerativeModel({
+      model: process.env.GEMINI_CHAT_MODEL || "gemini-3-flash-preview",
+    });
+
+    const tenants = await prisma.tenant.findMany({
+      where: { status: "ACTIVE" },
+      select: { id: true, name: true },
+    });
+
     for (const tenant of tenants) {
-      console.log(`Generating AI Daily Brief for tenant ${tenant.name}...`);
-      
-      const studentCount = await prisma.student.count({ where: { tenantId: tenant.id } });
-      const staffCount = await prisma.user.count({ 
-        where: { tenantUsers: { some: { tenantId: tenant.id } } }
-      });
-      const activeTerm = await prisma.term.findFirst({
-        where: { tenantId: tenant.id, isActive: true }
-      });
-      
-      const systemState = `
-      Tenant: ${tenant.name}
-      Current Date: ${new Date().toDateString()}
-      Total Students: ${studentCount}
-      Total Staff: ${staffCount}
-      Active Term: ${activeTerm?.name || "None"}
-      `;
-      
-      const prompt = `You are the MyShule AI Analyst. 
-      Generate a "Morning Brief" for the principal of ${tenant.name}.
-      The brief should be in professional markdown format.
-      Include these sections:
-      - Quick Summary
-      - Key Metrics
-      - Suggested Actions (make 2 reasonable suggestions based on generic school management best practices)
-      
-      Here is the current system state:
-      ${systemState}
-      `;
-      
-      const model = genAI.getGenerativeModel({
-        model: "gemini-3.7-flash",
-      });
-      
+      const briefData = await getDailyBriefData(
+        { tenantId: tenant.id, userId: "system-cron", level: "ALL" },
+        {}
+      );
+
+      const prompt = `You are the MyShule AI Analyst for ${tenant.name}.
+Generate a concise, actionable "Morning Brief" for the school principal using ONLY the real live data below (use KES for currency, never invent metrics).
+
+Include these sections in clean markdown:
+- **Executive Snapshot**
+- **Attendance & Student Welfare** (include clinic visits / sick reasons & open discipline if any)
+- **Finance & Fee Collections** (collected today, collection rate, top arrears)
+- **Priority Actions Today** (2-3 concrete actions directly tied to the numbers/alerts below)
+
+LIVE SCHOOL DATA:
+${JSON.stringify(briefData, null, 2)}`;
+
       const result = await model.generateContent(prompt);
       const briefContent = result.response.text();
-      
+
       await prisma.aiDailyBrief.create({
         data: {
           tenantId: tenant.id,
           content: briefContent,
-        }
+        },
       });
-      
-      console.log(`Successfully generated brief for ${tenant.name}.`);
     }
-    
-    return NextResponse.json({ success: true, message: "Generated insights for all tenants." });
-  } catch (error) {
+
+    return NextResponse.json({
+      success: true,
+      message: `Generated real-data daily briefs for ${tenants.length} active tenant(s).`,
+    });
+  } catch (error: any) {
     console.error("Error generating insights:", error);
-    return NextResponse.json({ success: false, error: "Internal Server Error" }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error?.message || "Internal Server Error" },
+      { status: 500 }
+    );
   }
 }

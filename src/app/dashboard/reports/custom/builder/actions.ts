@@ -2,10 +2,10 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "138dbb08-0e57-412f-b813-cfa271cd418c";
+import { requireTenantId } from "@/lib/tenant";
 
 async function getTenantId(): Promise<string> {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
     const tenant = await prisma.tenant.findFirst({ select: { id: true } });
     return tenant?.id || DEFAULT_TENANT_ID;

@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import { Calculator, Plus, Trash2, ListPlus, CheckCircle, Loader2, X, AlertCircle } from "lucide-react";
-import { createFeeStructure, deleteFeeStructure } from "@/app/actions/finance";
+import { Calculator, Plus, Trash2, ListPlus, CheckCircle, Loader2, X, AlertCircle, Pencil } from "lucide-react";
+import { createFeeStructure, updateFeeStructure, deleteFeeStructure } from "@/app/actions/finance";
 import { useRouter } from "next/navigation";
 
 export default function FeeStructuresClient({
@@ -26,6 +26,25 @@ export default function FeeStructuresClient({
   const [items, setItems] = useState<{ name: string; amount: string }[]>([
     { name: "Tuition Fee", amount: "" },
   ]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formError, setFormError] = useState("");
+
+  const resetForm = () => {
+    setName(""); setAcademicYearId(""); setClassId("");
+    setItems([{ name: "Tuition Fee", amount: "" }]);
+    setEditingId(null); setFormError("");
+  };
+
+  const openCreate = () => { resetForm(); setShowModal(true); };
+
+  const openEdit = (structure: any) => {
+    setName(structure.name);
+    setAcademicYearId(structure.academicYearId);
+    setClassId(structure.classId);
+    setItems((structure.items || []).map((i: any) => ({ name: i.name, amount: String(i.amount) })));
+    setEditingId(structure.id); setFormError("");
+    setShowModal(true);
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -52,30 +71,32 @@ export default function FeeStructuresClient({
   };
 
   const total = items.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
-  const canSave = name && academicYearId && classId && items.length > 0 && items.every(i => i.name && i.amount);
+  const canSave = name && academicYearId && classId && items.length > 0 && items.every(i => i.name && i.amount !== "");
 
   const handleCreate = () => {
     if (!canSave) return;
     startTransition(async () => {
-      await createFeeStructure({
+      const payload = {
         academicYearId,
         classId,
         name,
-        items: items.map(i => ({ name: i.name, amount: parseFloat(i.amount) || 0 })),
-      });
+        items: items.map(i => ({ name: i.name, amount: parseFloat(i.amount) })),
+      };
+      const wasEdit = !!editingId;
+      const res = editingId ? await updateFeeStructure(editingId, payload) : await createFeeStructure(payload);
+      if (!res?.success) { setFormError((res as any)?.error || "Failed to save fee structure."); return; }
       setShowModal(false);
-      setName("");
-      setAcademicYearId("");
-      setClassId("");
-      setItems([{ name: "Tuition Fee", amount: "" }]);
+      resetForm();
       router.refresh();
-      showToast("Fee structure created!");
+      showToast(wasEdit ? "Fee structure updated!" : "Fee structure created!");
     });
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = (structure: any) => {
+    if (!confirm(`Delete fee structure "${structure.name}" (${structure.class?.name}, ${structure.academicYear?.name})?`)) return;
     startTransition(async () => {
-      await deleteFeeStructure(id);
+      const res = await deleteFeeStructure(structure.id);
+      if (!res?.success) { alert((res as any)?.error || "Failed to delete fee structure."); return; }
       router.refresh();
       showToast("Fee structure deleted.");
     });
@@ -100,7 +121,7 @@ export default function FeeStructuresClient({
           </div>
         </div>
         <button
-          onClick={() => setShowModal(true)}
+          onClick={openCreate}
           disabled={isPending}
           className="flex items-center gap-2 bg-slate-800 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm hover:bg-slate-700 transition-colors disabled:opacity-60"
         >
@@ -132,13 +153,24 @@ export default function FeeStructuresClient({
                   <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">{structure.class?.name}</span>
                 </div>
               </div>
-              <button
-                onClick={() => handleDelete(structure.id)}
-                disabled={isPending}
-                className="text-slate-300 hover:text-red-500 p-1 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-30"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => openEdit(structure)}
+                  disabled={isPending}
+                  aria-label={`Edit ${structure.name}`}
+                  className="text-slate-300 hover:text-blue-600 p-1 disabled:opacity-30"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => handleDelete(structure)}
+                  disabled={isPending}
+                  aria-label={`Delete ${structure.name}`}
+                  className="text-slate-300 hover:text-red-500 p-1 disabled:opacity-30"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
             <div className="space-y-2 mb-4">
               {structure.items?.map((item: any) => (
@@ -173,7 +205,7 @@ export default function FeeStructuresClient({
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl w-full max-w-xl shadow-2xl overflow-hidden border border-slate-200 my-8">
             <div className="flex items-center justify-between p-6 border-b border-slate-100 bg-slate-50/50">
-              <h3 className="text-lg font-black text-slate-800">Create Fee Structure</h3>
+              <h3 className="text-lg font-black text-slate-800">{editingId ? "Edit Fee Structure" : "Create Fee Structure"}</h3>
               <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600 transition-colors">
                 <X className="w-5 h-5" />
               </button>
@@ -277,6 +309,7 @@ export default function FeeStructuresClient({
                 <span>Total Amount:</span>
                 <span>KES {total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
               </div>
+              {formError && <p className="text-sm font-bold text-red-600">{formError}</p>}
             </div>
 
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">

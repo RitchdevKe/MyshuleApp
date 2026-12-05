@@ -1,10 +1,10 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 async function getConfigValue(name: string, defaultValue: boolean): Promise<boolean> {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -13,6 +13,7 @@ async function getConfigValue(name: string, defaultValue: boolean): Promise<bool
 }
 
 async function getConfigStringValue(name: string, defaultValue: string): Promise<string> {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -21,6 +22,7 @@ async function getConfigStringValue(name: string, defaultValue: string): Promise
 }
 
 async function setConfigValue(name: string, value: boolean) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -45,6 +47,7 @@ async function setConfigValue(name: string, value: boolean) {
 }
 
 async function setConfigStringValue(name: string, value: string) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const policy = await prisma.securityPolicy.findFirst({
     where: { tenantId: DEFAULT_TENANT_ID, name }
   });
@@ -88,6 +91,7 @@ export async function saveAuthCenterConfig(config: any) {
 }
 
 export async function getCenterSecurityOverview() {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const activePolicies = await prisma.securityPolicy.findMany({
     where: { tenantId: DEFAULT_TENANT_ID, status: "Active" }
   });

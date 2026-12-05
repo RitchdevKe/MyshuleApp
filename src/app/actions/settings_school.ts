@@ -2,8 +2,7 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-const DEFAULT_TENANT_ID = "1e8a93ff-1533-4f1a-b337-1473919ff7f2";
+import { requireTenantId } from "@/lib/tenant";
 
 export async function updateSchoolProfile(data: { 
   name?: string; 
@@ -19,6 +18,7 @@ export async function updateSchoolProfile(data: {
   primaryColor?: string;
   secondaryColor?: string;
 }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const result = await prisma.tenant.update({
     where: { id: DEFAULT_TENANT_ID },
     data
@@ -28,6 +28,7 @@ export async function updateSchoolProfile(data: {
 }
 
 export async function createSchoolBranch(data: { name: string; levelTypes: ("PRE_PRIMARY" | "PRIMARY" | "JUNIOR" | "SENIOR")[] }) {
+  const DEFAULT_TENANT_ID = await requireTenantId();
   const result = await prisma.branch.create({
     data: {
       tenantId: DEFAULT_TENANT_ID,

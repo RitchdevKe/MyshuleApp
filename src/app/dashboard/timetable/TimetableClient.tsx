@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import Link from "next/link";
 import {
   ChevronLeft, ChevronRight, Download, Users, Clock,
   CalendarDays, Zap, BookOpen, AlertTriangle, RefreshCw,
@@ -61,36 +62,10 @@ function dayStatus(clock: SchoolClock, cal: CalendarContext | undefined) {
 const DAYS      = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 const DAY_SHORT = ["Mon",    "Tue",     "Wed",       "Thu",      "Fri"];
 
-const PERIODS = [
-  { id: "p1",   label: "P1",          time: "08:00 â€“ 08:40", startMin: 480,  endMin: 520,  isBreak: false, isActivity: false },
-  { id: "p2",   label: "P2",          time: "08:40 â€“ 09:20", startMin: 520,  endMin: 560,  isBreak: false, isActivity: false },
-  { id: "p3",   label: "P3",          time: "09:20 â€“ 10:00", startMin: 560,  endMin: 600,  isBreak: false, isActivity: false },
-  { id: "brk1", label: "Break",       time: "10:00 â€“ 10:30", startMin: 600,  endMin: 630,  isBreak: true,  isActivity: false },
-  { id: "p4",   label: "P4",          time: "10:30 â€“ 11:10", startMin: 630,  endMin: 670,  isBreak: false, isActivity: false },
-  { id: "p5",   label: "P5",          time: "11:10 â€“ 11:50", startMin: 670,  endMin: 710,  isBreak: false, isActivity: false },
-  { id: "p6",   label: "P6",          time: "11:50 â€“ 12:30", startMin: 710,  endMin: 750,  isBreak: false, isActivity: false },
-  { id: "lnch", label: "Lunch",       time: "12:30 â€“ 14:00", startMin: 750,  endMin: 840,  isBreak: true,  isActivity: false },
-  { id: "p7",   label: "P7",          time: "14:00 â€“ 14:40", startMin: 840,  endMin: 880,  isBreak: false, isActivity: false },
-  { id: "p8",   label: "P8",          time: "14:40 â€“ 15:20", startMin: 880,  endMin: 920,  isBreak: false, isActivity: false },
-  { id: "act",  label: "Clubs/Games", time: "15:20 â€“ 16:30", startMin: 920,  endMin: 990,  isBreak: false, isActivity: true  },
-];
+// Periods & bells come from the database (Academics > Scheduling > Periods).
+let PERIODS: { id: string; label: string; time: string; startMin: number; endMin: number; isBreak: boolean; isActivity: boolean }[] = [];
+let LESSON_PERIODS: typeof PERIODS = [];
 
-const LESSON_PERIODS = PERIODS.filter(p => !p.isBreak && !p.isActivity);
-
-const LESSON_TOPICS: Record<string, string[]> = {
-  Mathematics:  ["Quadratic Equations", "Trigonometry Basics", "Logarithms", "Matrices & Determinants", "Probability"],
-  English:      ["Essay Writing", "Grammar & Tenses", "Comprehension Skills", "Oral Literature", "Punctuation & Syntax"],
-  Science:      ["Cell Structure", "Photosynthesis", "Digestive System", "Genetics", "Ecosystems"],
-  History:      ["Pre-Colonial Kenya", "Colonialism in Africa", "Independence Movements", "Cold War Era", "African Nationalism"],
-  Geography:    ["Plate Tectonics", "Climate Patterns", "Population Distribution", "Map Work & GIS", "Natural Resources"],
-  Art:          ["Colour Theory", "Perspective Drawing", "Pottery Techniques", "Printmaking", "Design Principles"],
-  CRE:          ["Sermon on the Mount", "Prophets in the OT", "Christian Ethics", "Acts of the Apostles", "Prayer & Worship"],
-  Kiswahili:    ["Fasihi Simulizi", "Sarufi ya Kiswahili", "Uandishi wa Insha", "Mashairi", "Ufahamu"],
-  Physics:      ["Newton's Laws", "Electromagnetism", "Wave Motion", "Optics", "Thermodynamics"],
-  Chemistry:    ["Periodic Table", "Chemical Bonding", "Acid-Base Reactions", "Organic Chemistry", "Electrochemistry"],
-  Business:     ["Supply & Demand", "Marketing Strategies", "Business Plans", "Entrepreneurship", "Financial Literacy"],
-  Agriculture:  ["Soil Conservation", "Crop Diseases", "Irrigation Methods", "Livestock Management", "Agroforestry"],
-};
 
 let SUBJECTS: any[] = [];
 let TEACHERS: any[] = [];
@@ -175,7 +150,7 @@ function LessonTooltip({ lesson, isCurrent, periodLabel, periodTime }: {
             <BookOpen className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Lesson Topic</p>
-              <p className="text-xs font-bold text-slate-800 leading-snug mt-0.5">{topic}</p>
+              <p className="text-xs font-bold text-slate-800 leading-snug mt-0.5">{topic || "No lesson plan yet"}</p>
             </div>
           </div>
 
@@ -311,6 +286,9 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
   CLASSES = initialData.CLASSES;
   ROOMS = initialData.ROOMS;
   SCHEDULE = initialData.SCHEDULE;
+  PERIODS = initialData.PERIODS || [];
+  LESSON_PERIODS = PERIODS.filter(p => !p.isBreak && !p.isActivity);
+  const hasLessons = SCHEDULE.some((c: any[][]) => c.some(d => d.some(Boolean)));
   const calendar: CalendarContext | undefined = initialData.CALENDAR;
   SCHOOL_TZ = calendar?.timezone || "Africa/Nairobi";
   const [view, setView]                   = useState<"daily" | "weekly" | "teacher">("weekly");
@@ -340,6 +318,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
 
   const teacherSchedule = useMemo(() => {
     const teacher = TEACHERS[selectedTeacherIdx];
+    if (!teacher) return DAYS.map(() => [] as any[]);
     return DAYS.map((_, d) =>
       LESSON_PERIODS.map((_, p) => {
         for (let c = 0; c < CLASSES.length; c++) {
@@ -354,6 +333,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
   const teacherIsLive = useMemo(() => {
     if (currentPeriodIdx < 0 || todayIdx < 0) return false;
     const teacher = TEACHERS[selectedTeacherIdx];
+    if (!teacher) return false;
     for (let c = 0; c < CLASSES.length; c++) {
       if (SCHEDULE[c][todayIdx][currentPeriodIdx]?.teacher.id === teacher.id) return true;
     }
@@ -389,10 +369,25 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
             )}
           </div>
         </div>
-        <button onClick={() => window.print()} className="flex items-center gap-2 px-6 py-3 text-sm font-black text-white bg-primary-900 rounded-xl hover:bg-primary-800 hover:-translate-y-0.5 transition-all shadow-md shadow-primary-900/20">
-          <Download className="w-4 h-4" /> Export PDF
-        </button>
+        <div className="flex items-center gap-2">
+          <Link href="/dashboard/academics/scheduling/timetables" className="flex items-center gap-2 px-5 py-3 text-sm font-black text-primary-900 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-all">
+            Edit Timetables
+          </Link>
+          <button onClick={() => window.print()} className="flex items-center gap-2 px-6 py-3 text-sm font-black text-white bg-primary-900 rounded-xl hover:bg-primary-800 hover:-translate-y-0.5 transition-all shadow-md shadow-primary-900/20">
+            <Download className="w-4 h-4" /> Print / Save PDF
+          </button>
+        </div>
       </div>
+
+      {!hasLessons && (
+        <div role="status" className="bg-amber-50 border border-amber-200 rounded-2xl px-5 py-4 text-sm font-bold text-amber-800">
+          {!initialData.HAS_TERM
+            ? <>No term is active, so there is no timetable to show. Set the active term in <Link href="/dashboard/academics/scheduling/calendar" className="underline">the school calendar</Link>.</>
+            : LESSON_PERIODS.length === 0
+              ? <>No teaching periods are set up yet. Add them in <Link href="/dashboard/academics/scheduling/periods" className="underline">Periods &amp; Bells</Link>, then build each class timetable.</>
+              : <>No lessons have been timetabled for this term yet. Build them in <Link href="/dashboard/academics/scheduling/timetables" className="underline">Scheduling &gt; Timetables</Link>.</>}
+        </div>
+      )}
 
       {/* Every class currently in a lesson gets a LIVE button */}
       {classesInSession.length > 0 && (
@@ -602,7 +597,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
                         <div className="text-xs font-black text-slate-700">{period.label}</div>
                       </td>
                       {DAYS.map((_, dIdx) => {
-                        const lesson    = lpIdx >= 0 ? SCHEDULE[selectedClassIdx][dIdx][lpIdx] : null;
+                        const lesson    = lpIdx >= 0 ? SCHEDULE[selectedClassIdx]?.[dIdx]?.[lpIdx] : null;
                         const isCurrent = dIdx === todayIdx && lpIdx === currentPeriodIdx;
                         return (
                           <td key={dIdx} className={`px-2 py-2 ${dIdx === todayIdx ? "bg-slate-50/50" : ""}`}>
@@ -673,7 +668,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
                 </div>
               );
 
-              const lesson = lpIdx >= 0 ? SCHEDULE[selectedClassIdx][dayIdx][lpIdx] : null;
+              const lesson = lpIdx >= 0 ? SCHEDULE[selectedClassIdx]?.[dayIdx]?.[lpIdx] : null;
 
               return (
                 <div
@@ -718,7 +713,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
                             <UserCheck className="w-4 h-4" /> {lesson.teacher.name}
                           </p>
                           <p className="text-xs font-bold text-slate-400 mt-1 flex items-center gap-1.5">
-                            <BookOpen className="w-3.5 h-3.5" /> {lesson.topic}
+                            <BookOpen className="w-3.5 h-3.5" /> {lesson.topic || "No lesson plan yet"}
                           </p>
                         </div>
                       </div>
@@ -761,7 +756,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
           }`}>
             <div className="relative">
               <div className="w-16 h-16 rounded-2xl bg-primary-900 flex items-center justify-center text-white font-black text-2xl shadow-lg border-2 border-white">
-                {TEACHERS[selectedTeacherIdx].name.split(" ").map((w: string) => w[0]).join("")}
+                {(TEACHERS[selectedTeacherIdx]?.name || "?").split(" ").map((w: string) => w[0]).join("")}
               </div>
               {teacherIsLive && (
                 <div className="absolute -top-1.5 -right-1.5 bg-white rounded-full p-1 shadow-sm">
@@ -771,7 +766,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
             </div>
             <div>
               <div className="flex items-center gap-3">
-                <p className="font-black text-slate-800 text-2xl">{TEACHERS[selectedTeacherIdx].name}</p>
+                <p className="font-black text-slate-800 text-2xl">{TEACHERS[selectedTeacherIdx]?.name || "No teachers"}</p>
                 {teacherIsLive && (
                   <span className="flex items-center gap-1.5 text-xs font-black text-white bg-red-600 px-3 py-1 rounded-lg shadow-sm">
                     <LiveBeacon small /> Teaching Now
@@ -779,7 +774,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
                 )}
               </div>
               <p className="text-sm font-bold text-primary-900 bg-primary-50 border border-primary-100 px-3 py-1 rounded-lg inline-block mt-2">
-                {TEACHERS[selectedTeacherIdx].subject}
+                {TEACHERS[selectedTeacherIdx]?.subject || ""}
               </p>
             </div>
             <div className="ml-auto flex items-center gap-2.5 text-sm font-bold text-slate-600 bg-white border border-slate-200 px-5 py-3 rounded-xl shadow-sm">

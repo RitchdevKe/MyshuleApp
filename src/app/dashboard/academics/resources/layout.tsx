@@ -4,10 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FolderOpen, Library, FileText, MonitorPlay, Video, GraduationCap, Settings, Download, BookOpen } from "lucide-react";
 import { getResourcesLayoutStats } from "@/app/actions/academic";
+import { exportResourceCatalogue } from "@/app/actions/resources";
 
 const TABS = [
   { name: "Overview", href: "/dashboard/academics/resources", icon: BookOpen, desc: "Resources overview" },
-  { name: "Digital Library", href: "/dashboard/academics/resources/library", icon: Library, desc: "E-books & journals" },
+  { name: "School Library", href: "/dashboard/academics/resources/library", icon: Library, desc: "Books & availability" },
   { name: "Study Materials", href: "/dashboard/academics/resources/materials", icon: FileText, desc: "Notes & handouts" },
   { name: "E-Learning", href: "/dashboard/academics/resources/elearning", icon: MonitorPlay, desc: "Interactive modules" },
   { name: "Video Hub", href: "/dashboard/academics/resources/videos", icon: Video, desc: "Recorded lessons" },
@@ -18,9 +19,9 @@ export default function ResourcesLayout({ children }: { children: React.ReactNod
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
-    { label: "Total Materials", value: "...", sub: "Available resources", color: "from-primary-800 to-primary-900" },
-    { label: "Active Downloads", value: "...", sub: "This week", color: "from-emerald-600 to-teal-700" },
-    { label: "Video Hours", value: "...", sub: "Total watch time", color: "from-indigo-600 to-violet-700" },
+    { label: "Published Resources", value: "...", sub: "Notes, videos, papers", color: "from-primary-800 to-primary-900" },
+    { label: "Times Opened", value: "...", sub: "All resources", color: "from-emerald-600 to-teal-700" },
+    { label: "Video Hours", value: "...", sub: "Published lessons", color: "from-indigo-600 to-violet-700" },
     { label: "New Additions", value: "...", sub: "Last 7 days", color: "from-amber-500 to-orange-600" },
   ]);
 
@@ -29,9 +30,9 @@ export default function ResourcesLayout({ children }: { children: React.ReactNod
       try {
         const data = await getResourcesLayoutStats();
         setStats([
-          { label: "Total Materials", value: data.totalMaterials.toLocaleString(), sub: "Available resources", color: "from-primary-800 to-primary-900" },
-          { label: "Active Downloads", value: data.activeDownloads.toString(), sub: "This week", color: "from-emerald-600 to-teal-700" },
-          { label: "Video Hours", value: data.videoHours.toString(), sub: "Total watch time", color: "from-indigo-600 to-violet-700" },
+          { label: "Published Resources", value: data.totalMaterials.toLocaleString(), sub: "Notes, videos, papers", color: "from-primary-800 to-primary-900" },
+          { label: "Times Opened", value: data.totalViews.toLocaleString(), sub: "All resources", color: "from-emerald-600 to-teal-700" },
+          { label: "Video Hours", value: data.videoHours.toString(), sub: "Published lessons", color: "from-indigo-600 to-violet-700" },
           { label: "New Additions", value: data.newAdditions.toString(), sub: "Last 7 days", color: "from-amber-500 to-orange-600" },
         ]);
       } catch (err) {
@@ -39,7 +40,32 @@ export default function ResourcesLayout({ children }: { children: React.ReactNod
       }
     }
     loadStats();
-  }, []);
+  }, [pathname]);
+
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const handleExport = async () => {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const rows = await exportResourceCatalogue();
+      if (rows.length === 0) { setExportError("No resources to export yet."); return; }
+      const header = ["Type", "Title", "Subject", "Class", "Format", "Link", "Status", "Times opened", "Added"];
+      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = [header, ...rows.map((r) => [r.type, r.title, r.subject, r.className, r.format, r.url, r.status, r.views, r.createdAt])];
+      const blob = new Blob([lines.map((l) => l.map(esc).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `resource-catalogue-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setExportError("Could not export the catalogue. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-16">
@@ -72,13 +98,14 @@ export default function ResourcesLayout({ children }: { children: React.ReactNod
           </div>
         </div>
 
-        <div className="relative z-10 px-6 pb-4 flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
-            <Settings className="w-3.5 h-3.5" /> Resource Settings
+        <div className="relative z-10 px-6 pb-4 flex flex-wrap items-center gap-3">
+          <Link href="/dashboard/operations/library/catalogue" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
+            <Settings className="w-3.5 h-3.5" /> Manage Library
+          </Link>
+          <button onClick={handleExport} disabled={exporting} className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all disabled:opacity-50">
+            <Download className="w-3.5 h-3.5" /> {exporting ? "Exporting..." : "Export Catalogue"}
           </button>
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all">
-            <Download className="w-3.5 h-3.5" /> Generate Catalog
-          </button>
+          {exportError && <span role="alert" className="text-xs font-bold text-amber-200">{exportError}</span>}
         </div>
       </div>
 

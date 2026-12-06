@@ -2,7 +2,10 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { requireTenantId } from "@/lib/tenant"; 
+import { requireTenantId } from "@/lib/tenant";
+import { getSchedulingStats } from "@/app/actions/scheduling"; 
+import { getAssessmentStats } from "@/app/actions/assessment";
+import { getResourcesStats } from "@/app/actions/resources";
 
 export async function getAcademicYears() {
   const DEFAULT_TENANT_ID = await requireTenantId();
@@ -267,124 +270,71 @@ export async function deleteGradingScale(id: string) {
 }
 
 export async function getCurriculumLayoutStats() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
   try {
-    const totalSubjects = await prisma.subject.count({
-      where: { tenantId: DEFAULT_TENANT_ID }
-    });
-    
-    // Stubbing syllabus coverage, lesson plans, etc since these models might not exist yet
-    // Or we could count Classes, Streams, etc.
-    const totalClasses = await prisma.class.count({
-      where: { tenantId: DEFAULT_TENANT_ID }
-    });
-
-    const activeTerms = await prisma.academicTerm.count({
-      where: { tenantId: DEFAULT_TENANT_ID }
-    });
-
-    return {
-      totalSubjects,
-      totalClasses,
-      activeTerms,
-    };
+    const [totalSubjects, totalClasses, activeTerms, pendingReviews] = await Promise.all([
+      prisma.subject.count({ where: { tenantId } }),
+      prisma.class.count({ where: { tenantId } }),
+      prisma.academicTerm.count({ where: { tenantId, isActiveTerm: true } }),
+      prisma.lessonPlan.count({ where: { tenantId, status: "PENDING_REVIEW" } }),
+    ]);
+    return { totalSubjects, totalClasses, activeTerms, pendingReviews };
   } catch (error) {
-    return {
-      totalSubjects: 0,
-      totalClasses: 0,
-      activeTerms: 0,
-    };
+    console.error("getCurriculumLayoutStats error:", error);
+    return { totalSubjects: 0, totalClasses: 0, activeTerms: 0, pendingReviews: 0 };
   }
 }
 
 export async function getTeachingLayoutStats() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
   try {
-    const totalTeachers = await prisma.staff.count({
-      where: { tenantId: DEFAULT_TENANT_ID, department: "ACADEMICS" }
-    });
-
-    const totalAllocations = await prisma.subjectAllocation.count({
-      where: { tenantId: DEFAULT_TENANT_ID }
-    });
-    
-    const avgWorkload = totalTeachers > 0 ? Math.round(totalAllocations / totalTeachers * 5) : 0; 
-    // Just a rough dummy math for lessons per week assuming 5 lessons per allocation
-
+    const [year, term] = await Promise.all([
+      prisma.academicYear.findFirst({ where: { tenantId, isActiveYear: true }, select: { id: true } }),
+      prisma.academicTerm.findFirst({ where: { tenantId, isActiveTerm: true }, select: { id: true } }),
+    ]);
+    const [teachers, plans, approved, pending, lessons, timetabledTeachers] = await Promise.all([
+      prisma.subjectAllocation.findMany({ where: { tenantId, ...(year ? { academicYearId: year.id } : {}) }, distinct: ["staffId"], select: { staffId: true } }),
+      prisma.lessonPlan.count({ where: { tenantId } }),
+      prisma.lessonPlan.count({ where: { tenantId, status: "APPROVED" } }),
+      prisma.lessonPlan.count({ where: { tenantId, status: "PENDING_REVIEW" } }),
+      term ? prisma.timetableSlot.count({ where: { tenantId, academicTermId: term.id, staffId: { not: null } } }) : Promise.resolve(0),
+      term ? prisma.timetableSlot.findMany({ where: { tenantId, academicTermId: term.id, staffId: { not: null } }, distinct: ["staffId"], select: { staffId: true } }) : Promise.resolve([]),
+    ]);
     return {
-      totalTeachers,
-      avgWorkload,
+      totalTeachers: teachers.length,
+      plansApprovedPct: plans ? Math.round((approved / plans) * 100) : 0,
+      avgWorkload: timetabledTeachers.length ? Math.round(lessons / timetabledTeachers.length) : 0,
+      pendingReviews: pending,
     };
   } catch (error) {
-    return {
-      totalTeachers: 0,
-      avgWorkload: 0,
-    };
+    console.error("getTeachingLayoutStats error:", error);
+    return { totalTeachers: 0, plansApprovedPct: 0, avgWorkload: 0, pendingReviews: 0 };
   }
 }
 
 export async function getAssessmentLayoutStats() {
   try {
-    // There are no dedicated Assessment models in Prisma yet like CBT/Rubric, 
-    // so we return placeholders that the UI will use until the models are built
-    return {
-      cbcAssessments: 124,
-      exceedingExpectations: "45%",
-      activeRubrics: 12,
-      pendingReviews: 5,
-    };
+    return await getAssessmentStats();
   } catch (error) {
-    return {
-      cbcAssessments: 0,
-      exceedingExpectations: "0%",
-      activeRubrics: 0,
-      pendingReviews: 0,
-    };
+    console.error("getAssessmentLayoutStats error:", error);
+    return { cbcAssessments: 0, exceedingExpectations: "0%", activeRubrics: 0, pendingReviews: 0, termName: null };
   }
 }
 
 export async function getSchedulingLayoutStats() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
   try {
-    const totalTerms = await prisma.academicTerm.count({
-      where: { tenantId: DEFAULT_TENANT_ID }
-    });
-    
-    // Fallback numbers for things not in schema yet
-    return {
-      activeTimetables: 12,
-      upcomingEvents: 3,
-      dailyPeriods: 9,
-      conflicts: 0,
-      totalTerms,
-    };
+    return await getSchedulingStats();
   } catch (error) {
-    return {
-      activeTimetables: 0,
-      upcomingEvents: 0,
-      dailyPeriods: 0,
-      conflicts: 0,
-      totalTerms: 0,
-    };
+    console.error("getSchedulingLayoutStats error:", error);
+    return { activeTimetables: 0, upcomingEvents: 0, dailyPeriods: 0, conflicts: 0 };
   }
 }
 
 export async function getResourcesLayoutStats() {
   try {
-    // There are no dedicated Resources models in Prisma yet, 
-    // so we return placeholders that the UI will use until the models are built
-    return {
-      totalMaterials: 1248,
-      activeDownloads: 342,
-      videoHours: 86,
-      newAdditions: 24,
-    };
+    return await getResourcesStats();
   } catch (error) {
-    return {
-      totalMaterials: 0,
-      activeDownloads: 0,
-      videoHours: 0,
-      newAdditions: 0,
-    };
+    console.error("getResourcesLayoutStats error:", error);
+    return { totalMaterials: 0, totalViews: 0, videoHours: 0, newAdditions: 0 };
   }
 }

@@ -288,12 +288,17 @@ function DeleteModal({
   onDeleted: () => void;
 }) {
   const [isPending, startTransition] = useTransition();
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleDelete = () => {
+    setDeleteError(null);
     startTransition(async () => {
-      const result = await deleteAllocation(row.allocationIds);
-      if (result.success) {
-        onDeleted();
+      try {
+        const result = await deleteAllocation(row.allocationIds);
+        if (result.success) onDeleted();
+        else setDeleteError(result.error ?? "Could not delete the allocation.");
+      } catch {
+        setDeleteError("Could not delete the allocation. Check your connection and try again.");
       }
     });
   };
@@ -311,6 +316,7 @@ function DeleteModal({
           <span className="text-slate-800">{row.subjectName}</span> allocation across{" "}
           {row.streams.length} stream{row.streams.length !== 1 ? "s" : ""}? This cannot be undone.
         </p>
+        {deleteError && <p role="alert" className="mb-4 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-red-700">{deleteError}</p>}
         <div className="flex items-center justify-center gap-3">
           <button
             onClick={onClose}

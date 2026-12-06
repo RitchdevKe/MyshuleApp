@@ -15,8 +15,6 @@ interface SchedulingData {
 
 export default function SchedulingOverviewPage() {
   const [data, setData] = useState<SchedulingData | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [modalType, setModalType] = useState<"timetable" | "event" | null>(null);
 
   useEffect(() => {
     async function loadData() {
@@ -26,15 +24,6 @@ export default function SchedulingOverviewPage() {
     loadData();
   }, []);
 
-  const openModal = (type: "timetable" | "event") => {
-    setModalType(type);
-    setIsModalOpen(true);
-  };
-
-  const closeModal = () => {
-    setIsModalOpen(false);
-    setModalType(null);
-  };
 
   if (!data) {
     return (
@@ -64,7 +53,7 @@ export default function SchedulingOverviewPage() {
           <div className="mt-auto relative z-10">
             <div className="text-4xl font-black text-primary-950 mb-1">{data.totalTimetables}</div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 bg-emerald-50 w-fit px-2 py-0.5 rounded-lg border border-emerald-100">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Up to date
+              <CheckCircle2 className="w-3.5 h-3.5" /> This term
             </div>
           </div>
         </div>
@@ -85,7 +74,7 @@ export default function SchedulingOverviewPage() {
           <div className="mt-auto relative z-10 w-full">
             <div className="text-4xl font-black text-secondary-600 mb-1">{data.activeEvents}</div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-amber-600 bg-amber-50 w-fit px-2 py-0.5 rounded-lg border border-amber-100">
-              <AlertTriangle className="w-3.5 h-3.5" /> Action needed
+              <Calendar className="w-3.5 h-3.5" /> Next 30 days
             </div>
           </div>
         </div>
@@ -139,7 +128,7 @@ export default function SchedulingOverviewPage() {
                       </div>
                       <div>
                         <p className="text-sm font-black text-slate-800">{tt.name}</p>
-                        <p className="text-xs font-bold text-slate-500 mt-0.5">Created {new Date(tt.createdAt).toLocaleDateString()}</p>
+                        <p className="text-xs font-bold text-slate-500 mt-0.5">Last edited {new Date(tt.createdAt).toLocaleDateString()}</p>
                       </div>
                     </div>
                     <div className="flex flex-col items-end">
@@ -162,8 +151,8 @@ export default function SchedulingOverviewPage() {
               <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
                 <Calendar className="w-5 h-5 text-secondary-500" /> Upcoming Events
               </h3>
-              <Link href="/dashboard/academics/scheduling/calendar" className="text-xs font-bold text-secondary-600 hover:text-secondary-700 flex items-center gap-1">
-                View calendar <ArrowRight className="w-3 h-3" />
+              <Link href="/dashboard/academics/scheduling/events" className="text-xs font-bold text-secondary-600 hover:text-secondary-700 flex items-center gap-1">
+                View events <ArrowRight className="w-3 h-3" />
               </Link>
             </div>
             
@@ -199,8 +188,8 @@ export default function SchedulingOverviewPage() {
           <div className="bg-white/60 backdrop-blur-xl border border-white/80 rounded-3xl shadow-lg p-6">
             <h3 className="text-lg font-black text-slate-800 mb-4">Quick Actions</h3>
             <div className="space-y-3">
-              <button 
-                onClick={() => openModal("timetable")}
+              <Link 
+                href="/dashboard/academics/scheduling/timetables"
                 className="w-full flex items-center justify-between p-4 bg-primary-900 text-white rounded-2xl shadow-md hover:bg-primary-800 transition-colors group"
               >
                 <div className="flex items-center gap-3">
@@ -210,10 +199,10 @@ export default function SchedulingOverviewPage() {
                   <span className="font-bold text-sm">Create Timetable</span>
                 </div>
                 <Plus className="w-4 h-4 opacity-50 group-hover:opacity-100 transition-opacity" />
-              </button>
+              </Link>
 
-              <button 
-                onClick={() => openModal("event")}
+              <Link 
+                href="/dashboard/academics/scheduling/events?new=1"
                 className="w-full flex items-center justify-between p-4 bg-secondary-500 text-white rounded-2xl shadow-md hover:bg-secondary-600 transition-colors group"
               >
                 <div className="flex items-center gap-3">
@@ -223,7 +212,7 @@ export default function SchedulingOverviewPage() {
                   <span className="font-bold text-sm">Add School Event</span>
                 </div>
                 <Plus className="w-4 h-4 opacity-50 group-hover:opacity-100 transition-opacity" />
-              </button>
+              </Link>
             </div>
           </div>
 
@@ -239,68 +228,6 @@ export default function SchedulingOverviewPage() {
         </div>
       </div>
 
-      {/* Modal for Quick Actions */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-xl font-black text-slate-800">
-                {modalType === "timetable" ? "Create Timetable" : "Add School Event"}
-              </h2>
-              <button 
-                onClick={closeModal}
-                className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            
-            <div className="p-6 space-y-4">
-              <p className="text-sm text-slate-500">
-                This is a simulated modal for the {modalType} creation flow. Since backend models are not fully implemented, this serves as a structural placeholder.
-              </p>
-              
-              <div className="space-y-4 pt-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {modalType === "timetable" ? "Timetable Name" : "Event Title"}
-                  </label>
-                  <input 
-                    type="text" 
-                    placeholder="Enter name..." 
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-                
-                {modalType === "event" && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Event Date</label>
-                    <input 
-                      type="date" 
-                      className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="p-6 bg-slate-50 border-t border-slate-100 flex justify-end gap-3">
-              <button 
-                onClick={closeModal}
-                className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-200 bg-slate-100 rounded-xl transition-colors"
-              >
-                Cancel
-              </button>
-              <button 
-                onClick={closeModal}
-                className="px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl transition-colors shadow-md shadow-primary-900/20"
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

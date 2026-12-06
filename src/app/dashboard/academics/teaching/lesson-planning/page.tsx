@@ -1,7 +1,7 @@
-import { getLessonPlanningOverview } from "@/app/actions/lessonPlanning";
+import { getLessonPlanningData } from "@/app/actions/teaching";
 import LessonPlanningClient from "./LessonPlanningClient";
 
 export default async function LessonPlanningPage() {
-  const overview = await getLessonPlanningOverview();
-  return <LessonPlanningClient overview={overview} />;
+  const data = await getLessonPlanningData();
+  return <LessonPlanningClient data={data} />;
 }

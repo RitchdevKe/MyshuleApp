@@ -16,14 +16,6 @@ const COLOR_PALETTES = [
   { icon: "🧪", bg: "bg-lime-50",    border: "border-lime-200",    text: "text-lime-800",    ringColor: "ring-lime-400" },
 ];
 
-function seedRandom(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) & 0xffffffff;
-    return (s >>> 0) / 0xffffffff;
-  };
-}
-
 export async function getTimetableData() {
   const session = await getSession();
   if (!session?.tenantId) {
@@ -31,107 +23,107 @@ export async function getTimetableData() {
   }
   const tenantId = session.tenantId;
 
-  // 1. Fetch Subjects
-  const dbSubjects = await prisma.subject.findMany({
-    where: { tenantId },
-    select: { id: true, name: true }
+  const activeTerm = await prisma.academicTerm.findFirst({
+    where: { tenantId, isActiveTerm: true },
+    select: { id: true, name: true, startDate: true, endDate: true },
   });
 
-  // 2. Fetch Teachers
-  const dbStaff = await prisma.staff.findMany({
-    where: { tenantId, status: "ACTIVE" },
-    select: { id: true, firstName: true, lastName: true }
-  });
+  const [dbSubjects, dbStaff, dbStreams, dbPeriods, slots, plans] = await Promise.all([
+    prisma.subject.findMany({ where: { tenantId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.staff.findMany({
+      where: { tenantId, status: "ACTIVE" },
+      orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+      select: { id: true, firstName: true, lastName: true },
+    }),
+    prisma.stream.findMany({
+      where: { tenantId },
+      orderBy: [{ class: { name: "asc" } }, { name: "asc" }],
+      select: { id: true, name: true, classId: true, class: { select: { name: true } } },
+    }),
+    prisma.period.findMany({ where: { tenantId }, orderBy: { startTime: "asc" } }),
+    activeTerm
+      ? prisma.timetableSlot.findMany({
+          where: { tenantId, academicTermId: activeTerm.id },
+          select: { streamId: true, dayOfWeek: true, periodId: true, subjectId: true, staffId: true, room: true },
+        })
+      : Promise.resolve([]),
+    // Latest lesson-plan topic per subject and class, shown on each lesson.
+    prisma.lessonPlan.findMany({
+      where: { tenantId, status: { in: ["APPROVED", "PENDING_REVIEW"] } },
+      orderBy: { updatedAt: "desc" },
+      select: { subjectId: true, classId: true, topic: true },
+    }),
+  ]);
 
-  // 3. Fetch Streams
-  const dbStreams = await prisma.stream.findMany({
-    where: { class: { tenantId } },
-    select: { id: true, name: true, class: { select: { name: true } } }
-  });
+  const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const PERIODS = dbPeriods.map((p) => ({
+    id: p.id,
+    label: p.name,
+    time: `${p.startTime} – ${p.endTime}`,
+    startMin: toMin(p.startTime),
+    endMin: toMin(p.endTime),
+    isBreak: p.type === "BREAK" || p.type === "LUNCH",
+    isActivity: p.type === "ASSEMBLY" || p.type === "OTHER",
+  }));
+  const lessonPeriods = dbPeriods.filter((p) => p.type === "LESSON");
 
-  // Transform Subjects
-  const SUBJECTS = dbSubjects.length > 0 ? dbSubjects.map((s, i) => {
-    const palette = COLOR_PALETTES[i % COLOR_PALETTES.length];
-    return { name: s.name, ...palette };
-  }) : [
-    { name: "Mathematics", icon: "📉", bg: "bg-blue-50", border: "border-blue-200", text: "text-blue-800", ringColor: "ring-blue-400" },
-    { name: "English", icon: "📝", bg: "bg-emerald-50", border: "border-emerald-200", text: "text-emerald-800", ringColor: "ring-emerald-400" },
-  ];
+  const subjectIndex = new Map(dbSubjects.map((s, i) => [s.id, i]));
+  const SUBJECTS = dbSubjects.map((s, i) => ({ name: s.name, ...COLOR_PALETTES[i % COLOR_PALETTES.length] }));
 
-  // Transform Teachers
-  const TEACHERS = dbStaff.length > 0 ? dbStaff.map((s, i) => {
-    return {
-      id: s.id,
-      name: `${s.firstName[0]}. ${s.lastName}`,
-      short: s.lastName,
-      subject: SUBJECTS[i % SUBJECTS.length].name
-    };
-  }) : [
-    { id: "t1", name: "Mr. Omondi", short: "Omondi", subject: "Mathematics" },
-    { id: "t2", name: "Mrs. Wanjiku", short: "Wanjiku", subject: "English" },
-  ];
+  // A teacher's main subject = the one they teach most this term.
+  const mainSubject = new Map<string, string>();
+  const tally = new Map<string, Map<string, number>>();
+  for (const s of slots) {
+    if (!s.staffId) continue;
+    const m = tally.get(s.staffId) || new Map<string, number>();
+    m.set(s.subjectId, (m.get(s.subjectId) || 0) + 1);
+    tally.set(s.staffId, m);
+  }
+  for (const [staffId, m] of tally) {
+    const top = [...m.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (top) mainSubject.set(staffId, dbSubjects[subjectIndex.get(top[0]) ?? 0]?.name || "");
+  }
+  const TEACHERS = dbStaff.map((s) => ({
+    id: s.id,
+    name: `${s.firstName[0]}. ${s.lastName}`,
+    short: s.lastName,
+    subject: mainSubject.get(s.id) || "",
+  }));
+  const teacherById = new Map(TEACHERS.map((t) => [t.id, t]));
+  const NO_TEACHER = { id: "none", name: "No teacher assigned", short: "No teacher", subject: "" };
 
-  // Transform Classes
-  const CLASSES = dbStreams.length > 0 
-    ? dbStreams.map(s => `${s.class.name} ${s.name}`)
-    : ["Form 1A", "Form 1B"];
+  const CLASSES = dbStreams.map((s) => `${s.class.name} ${s.name}`);
+  const ROOMS = [...new Set(slots.map((s) => s.room).filter(Boolean))] as string[];
 
-  const ROOMS = ["Room 101", "Room 102", "Room 103", "Lab 1", "Lab 2", "Hall A", "Art Room", "Room 201", "Room 202", "Room 203"];
-
-  const LESSON_TOPICS: Record<string, string[]> = {
-    Mathematics: ["Quadratic Equations", "Trigonometry Basics", "Logarithms", "Matrices & Determinants", "Probability"],
-    English: ["Essay Writing", "Grammar & Tenses", "Comprehension Skills", "Oral Literature", "Punctuation & Syntax"],
-  };
-
-  function getTopic(subjectName: string, classIdx: number, dayIdx: number, periodIdx: number): string {
-    const topics = LESSON_TOPICS[subjectName] || ["General Lesson", "Revision", "Practical Work", "Group Discussion", "Assessment"];
-    const idx = (classIdx * 7 + dayIdx * 3 + periodIdx) % topics.length;
-    return topics[idx];
+  const topicOf = new Map<string, string>();
+  for (const p of plans) {
+    const key = `${p.subjectId}|${p.classId}`;
+    if (!topicOf.has(key)) topicOf.set(key, p.topic);
   }
 
-  const LESSON_PERIODS = [
-    { id: "p1" }, { id: "p2" }, { id: "p3" }, { id: "p4" }, 
-    { id: "p5" }, { id: "p6" }, { id: "p7" }, { id: "p8" }
-  ];
-
-  const schedule: any[][][] = [];
-  for (let c = 0; c < CLASSES.length; c++) {
-    schedule[c] = [];
-    for (let d = 0; d < 5; d++) {
-      schedule[c][d] = [];
-      const rng = seedRandom(c * 100 + d * 10 + 7);
-      for (let p = 0; p < LESSON_PERIODS.length; p++) {
-        // Find a random subject and teacher
-        const subIdx = Math.floor(rng() * SUBJECTS.length);
-        const subject = SUBJECTS[subIdx];
-        
-        // Try to find a teacher who teaches this subject, otherwise pick random
-        const matchingTeachers = TEACHERS.filter(t => t.subject === subject.name);
-        let teacher = matchingTeachers[0];
-        if (!teacher) {
-          teacher = TEACHERS[Math.floor(rng() * TEACHERS.length)];
-        }
-
-        const roomIdx = Math.floor(rng() * ROOMS.length);
-        
-        schedule[c][d][p] = {
-          subject,
-          teacher,
-          room: ROOMS[roomIdx],
-          topic: getTopic(subject.name, c, d, p),
+  // SCHEDULE[stream][day 0-4][lesson period index] = lesson or null.
+  const slotMap = new Map(slots.map((s) => [`${s.streamId}|${s.dayOfWeek}|${s.periodId}`, s]));
+  const SCHEDULE = dbStreams.map((st) =>
+    [1, 2, 3, 4, 5].map((day) =>
+      lessonPeriods.map((p) => {
+        const s = slotMap.get(`${st.id}|${day}|${p.id}`);
+        if (!s) return null;
+        const si = subjectIndex.get(s.subjectId);
+        if (si === undefined) return null;
+        return {
+          subject: SUBJECTS[si],
+          teacher: (s.staffId && teacherById.get(s.staffId)) || NO_TEACHER,
+          room: s.room || "",
+          topic: topicOf.get(`${s.subjectId}|${st.classId}`) || "",
         };
-      }
-    }
-  }
+      })
+    )
+  );
 
   // School calendar context so "live" status follows the school's own clock,
   // working days and term dates (no live lessons on weekends or holidays).
-  const [tenant, activeTerm, settings] = await Promise.all([
+  const [tenant, settings] = await Promise.all([
     prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true } }),
-    prisma.academicTerm.findFirst({
-      where: { tenantId, isActiveTerm: true },
-      select: { name: true, startDate: true, endDate: true },
-    }),
     prisma.academicSettings.findUnique({
       where: { tenantId },
       select: {
@@ -173,7 +165,9 @@ export async function getTimetableData() {
     TEACHERS,
     CLASSES,
     ROOMS,
-    SCHEDULE: schedule,
+    SCHEDULE,
+    PERIODS,
+    HAS_TERM: !!activeTerm,
     CALENDAR,
   };
 }

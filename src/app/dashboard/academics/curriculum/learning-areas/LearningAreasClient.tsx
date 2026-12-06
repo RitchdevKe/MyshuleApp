@@ -11,11 +11,18 @@ interface Subject {
   code: string;
   isCoreSubject: boolean;
   tenantId: string;
+  _count?: { competencies?: number; timetableSlots?: number; allocations?: number; lessonPlans?: number };
 }
+
+type Kind = "ALL" | "CORE" | "ELECTIVE";
 
 export default function LearningAreasClient({ subjects }: { subjects: Subject[] }) {
   const router = useRouter();
   const [searchTerm, setSearchTerm] = useState("");
+  const [kind, setKind] = useState<Kind>("ALL");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
@@ -31,20 +38,25 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
     { color: "from-violet-500 to-violet-600", text: "text-violet-600", bg: "bg-violet-50", border: "border-violet-100" }
   ];
 
+  const q = searchTerm.trim().toLowerCase();
   const mappedSubjects = subjects
-    .filter(sub => sub.name.toLowerCase().includes(searchTerm.toLowerCase()) || sub.code.toLowerCase().includes(searchTerm.toLowerCase()))
     .map((sub, i) => ({
       ...sub,
-      grade: "All Grades", // Mocked or derived from code if we had a parsing logic
-      lessons: 4, // Mocked for UI
-      progress: Math.floor(Math.random() * 50) + 40, // Mocked progress 40-90
-      ...colors[i % colors.length]
-    }));
+      lessons: sub._count?.timetableSlots ?? 0,
+      competencies: sub._count?.competencies ?? 0,
+      teachers: sub._count?.allocations ?? 0,
+      plans: sub._count?.lessonPlans ?? 0,
+      ...colors[i % colors.length],
+    }))
+    .filter(sub => kind === "ALL" || (kind === "CORE" ? sub.isCoreSubject : !sub.isCoreSubject))
+    .filter(sub => !q || sub.name.toLowerCase().includes(q) || sub.code.toLowerCase().includes(q));
 
-  const totalLessons = mappedSubjects.reduce((sum, item) => sum + item.lessons, 0);
-  const totalCompetencies = subjects.length * 6; // Mock
+  const totalLessons = subjects.reduce((sum, s) => sum + (s._count?.timetableSlots ?? 0), 0);
+  const totalCompetencies = subjects.reduce((sum, s) => sum + (s._count?.competencies ?? 0), 0);
+  const coreCount = subjects.filter(s => s.isCoreSubject).length;
 
   const handleOpenModal = (subject?: Subject) => {
+    setFormError(null);
     if (subject) {
       setEditingSubject(subject);
       setFormData({ name: subject.name, code: subject.code, isCoreSubject: subject.isCoreSubject });
@@ -63,33 +75,59 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setFormError(null);
     try {
-      if (editingSubject) {
-        await updateSubject(editingSubject.id, formData);
-      } else {
-        await createSubject(formData);
+      const res = editingSubject
+        ? await updateSubject(editingSubject.id, formData)
+        : await createSubject(formData);
+      if (!res.success) {
+        setFormError(res.error || "Could not save the learning area.");
+        return;
       }
+      setNotice(editingSubject ? `${formData.name.trim()} updated.` : `${formData.name.trim()} added.`);
+      setError(null);
       handleCloseModal();
       router.refresh();
-    } catch (error) {
-      console.error(error);
+    } catch (err) {
+      console.error(err);
+      setFormError("Could not save the learning area. Check your connection and try again.");
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this learning area?")) return;
-    setIsDeleting(id);
+  const handleDelete = async (area: Subject) => {
+    if (!confirm(`Delete the learning area "${area.name}"?`)) return;
+    setIsDeleting(area.id);
+    setNotice(null);
     try {
-      await deleteSubject(id);
+      const res = await deleteSubject(area.id);
+      if (!res.success) {
+        setError(res.error || "Could not delete the learning area.");
+        return;
+      }
+      setError(null);
+      setNotice(`${area.name} deleted.`);
       router.refresh();
-    } catch (error) {
-      console.error(error);
+    } catch (err) {
+      console.error(err);
+      setError("Could not delete the learning area. Check your connection and try again.");
     } finally {
       setIsDeleting(null);
     }
   };
+
+  const kindButton = (k: Kind, label: string) => (
+    <button
+      key={k}
+      type="button"
+      onClick={() => setKind(k)}
+      aria-pressed={kind === k}
+      className={`px-4 py-2 rounded-xl text-xs font-black transition-all ${kind === k ? "bg-primary-900 text-white shadow-md shadow-primary-900/20" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <div className="space-y-6">
@@ -97,15 +135,9 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
       {/* Toolbar */}
       <div className="bg-white/60 backdrop-blur-xl border border-white/80 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-2 flex-wrap">
-          <button className="px-4 py-2 rounded-xl text-xs font-black bg-primary-900 text-white shadow-md shadow-primary-900/20 transition-all">
-            All Grades
-          </button>
-          <button className="px-4 py-2 rounded-xl text-xs font-black bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all">
-            Core
-          </button>
-          <button className="px-4 py-2 rounded-xl text-xs font-black bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all">
-            Elective
-          </button>
+          {kindButton("ALL", `All (${subjects.length})`)}
+          {kindButton("CORE", `Core (${coreCount})`)}
+          {kindButton("ELECTIVE", `Elective (${subjects.length - coreCount})`)}
         </div>
         
         <div className="flex gap-2">
@@ -119,10 +151,7 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
               className="pl-9 pr-4 py-2 text-xs font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all w-56 placeholder-slate-400"
             />
           </div>
-          <button className="flex items-center gap-2 px-3 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-sm transition-colors">
-            <Filter className="w-4 h-4" /> Filter
-          </button>
-          <button 
+          <button
             onClick={() => handleOpenModal()}
             className="flex items-center gap-2 px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-md shadow-primary-900/20 hover:-translate-y-0.5 transition-all"
           >
@@ -130,6 +159,19 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
           </button>
         </div>
       </div>
+
+      {error && (
+        <div role="alert" className="flex items-start justify-between gap-3 px-4 py-3 rounded-2xl border border-red-200 bg-red-50 text-sm font-bold text-red-700">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss error"><X className="w-4 h-4" /></button>
+        </div>
+      )}
+      {notice && !error && (
+        <div role="status" className="flex items-start justify-between gap-3 px-4 py-3 rounded-2xl border border-emerald-200 bg-emerald-50 text-sm font-bold text-emerald-700">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message"><X className="w-4 h-4" /></button>
+        </div>
+      )}
 
       {/* Hero Stats */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -153,11 +195,6 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
             <div className="p-3 bg-secondary-50 border border-secondary-100 text-secondary-600 rounded-2xl shadow-sm">
               <Target className="w-6 h-6" />
             </div>
-            <div className="flex -space-x-2">
-              {[1, 2, 3].map((_, idx) => (
-                <div key={idx} className="w-8 h-8 rounded-full bg-slate-200 border-2 border-white shadow-sm"></div>
-              ))}
-            </div>
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500 mb-1">Total Competencies</p>
@@ -172,7 +209,7 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
             </div>
           </div>
           <div>
-            <p className="text-sm font-bold text-slate-500 mb-1">Weekly Lessons</p>
+            <p className="text-sm font-bold text-slate-500 mb-1">Weekly Lessons (active term timetable)</p>
             <h3 className="text-4xl font-black text-slate-800 tracking-tight">{totalLessons}</h3>
           </div>
         </div>
@@ -190,14 +227,16 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
             <div key={area.id} className="bg-white/60 backdrop-blur-xl rounded-3xl border border-white/80 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300 p-6 group overflow-hidden relative flex flex-col h-full">
               
               <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-20">
-                <button 
+                <button
                   onClick={() => handleOpenModal(area)}
+                  aria-label={`Edit ${area.name}`}
                   className="p-1.5 bg-white text-slate-600 hover:text-primary-600 rounded-lg shadow-sm border border-slate-100 transition-colors"
                 >
                   <Edit className="w-4 h-4" />
                 </button>
                 <button 
-                  onClick={() => handleDelete(area.id)}
+                  onClick={() => handleDelete(area)}
+                  aria-label={`Delete ${area.name}`}
                   disabled={isDeleting === area.id}
                   className="p-1.5 bg-white text-slate-600 hover:text-red-600 rounded-lg shadow-sm border border-slate-100 transition-colors disabled:opacity-50"
                 >
@@ -218,21 +257,18 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
               <p className="text-xs font-bold text-slate-500 mb-4">{area.isCoreSubject ? 'Core Subject' : 'Elective Subject'}</p>
 
               <div className="mt-auto relative z-10">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-500 bg-white/50 px-3 py-2 rounded-xl border border-slate-100 w-fit mb-5">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  {area.lessons} lessons/wk
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs font-bold text-slate-600 mb-2">
-                    <span>Syllabus Coverage</span>
-                    <span className={area.text}>{area.progress}%</span>
+                <div className="grid grid-cols-2 gap-2 text-xs font-bold text-slate-600">
+                  <div className="flex items-center gap-2 bg-white/50 px-3 py-2 rounded-xl border border-slate-100">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" /> {area.lessons} lessons/wk
                   </div>
-                  <div className="h-2 w-full bg-slate-200/50 rounded-full overflow-hidden shadow-inner">
-                    <div 
-                      className={`h-full rounded-full bg-gradient-to-r ${area.color} transition-all duration-500`}
-                      style={{ width: `${area.progress}%` }}
-                    ></div>
+                  <div className="flex items-center gap-2 bg-white/50 px-3 py-2 rounded-xl border border-slate-100">
+                    <Target className="w-3.5 h-3.5 text-slate-400" /> {area.competencies} competencies
+                  </div>
+                  <div className="flex items-center gap-2 bg-white/50 px-3 py-2 rounded-xl border border-slate-100">
+                    <BookOpen className="w-3.5 h-3.5 text-slate-400" /> {area.teachers} teacher allocations
+                  </div>
+                  <div className="flex items-center gap-2 bg-white/50 px-3 py-2 rounded-xl border border-slate-100">
+                    <Book className="w-3.5 h-3.5 text-slate-400" /> {area.plans} lesson plans
                   </div>
                 </div>
               </div>
@@ -273,6 +309,9 @@ export default function LearningAreasClient({ subjects }: { subjects: Subject[] 
             </div>
             
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              {formError && (
+                <div role="alert" className="px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-red-700">{formError}</div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">Area Name</label>
                 <input

@@ -17,10 +17,10 @@ export default function TeachingLayout({ children }: { children: React.ReactNode
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
-    { label: "Total Teachers", value: "...", sub: "Fully active", color: "from-primary-800 to-primary-900" },
-    { label: "Plans Approved", value: "...", sub: "This week", color: "from-emerald-600 to-teal-700" },
+    { label: "Teachers", value: "...", sub: "With allocations", color: "from-primary-800 to-primary-900" },
+    { label: "Plans Approved", value: "...", sub: "Of all lesson plans", color: "from-emerald-600 to-teal-700" },
     { label: "Avg Workload", value: "...", sub: "Lessons/week", color: "from-amber-500 to-orange-600" },
-    { label: "Syllabus Covered", value: "...", sub: "Term average", color: "from-slate-600 to-slate-800" },
+    { label: "Pending Reviews", value: "...", sub: "Lesson plans", color: "from-slate-600 to-slate-800" },
   ]);
 
   useEffect(() => {
@@ -28,17 +28,17 @@ export default function TeachingLayout({ children }: { children: React.ReactNode
       try {
         const data = await getTeachingLayoutStats();
         setStats([
-          { label: "Total Teachers", value: data.totalTeachers.toString(), sub: "Fully active", color: "from-primary-800 to-primary-900" },
-          { label: "Plans Approved", value: "0%", sub: "This week", color: "from-emerald-600 to-teal-700" },
-          { label: "Avg Workload", value: data.avgWorkload.toString(), sub: "Lessons/week", color: "from-amber-500 to-orange-600" },
-          { label: "Syllabus Covered", value: "0%", sub: "Term average", color: "from-slate-600 to-slate-800" },
+          { label: "Teachers", value: data.totalTeachers.toString(), sub: "With allocations", color: "from-primary-800 to-primary-900" },
+          { label: "Plans Approved", value: `${data.plansApprovedPct}%`, sub: "Of all lesson plans", color: "from-emerald-600 to-teal-700" },
+          { label: "Avg Workload", value: data.avgWorkload.toString(), sub: "Timetabled lessons/week", color: "from-amber-500 to-orange-600" },
+          { label: "Pending Reviews", value: data.pendingReviews.toString(), sub: "Lesson plans", color: "from-slate-600 to-slate-800" },
         ]);
       } catch (err) {
         console.error("Failed to load teaching stats", err);
       }
     }
     loadStats();
-  }, []);
+  }, [pathname]);
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-16">
@@ -75,12 +75,12 @@ export default function TeachingLayout({ children }: { children: React.ReactNode
 
         {/* CTA buttons row */}
         <div className="relative z-10 px-6 pb-4 flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
+          <Link href="/dashboard/academics/teaching/allocation" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
             <Plus className="w-3.5 h-3.5" /> Quick Allocation
-          </button>
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all">
-            <Download className="w-3.5 h-3.5" /> Export Schedule
-          </button>
+          </Link>
+          <Link href="/dashboard/timetable" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all">
+            <Download className="w-3.5 h-3.5" /> View &amp; Print Schedule
+          </Link>
         </div>
       </div>
 

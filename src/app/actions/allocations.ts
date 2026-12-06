@@ -157,73 +157,97 @@ export async function getAllocationPageData() {
   };
 }
 
+// ── Validation ────────────────────────────────────────────────────────────────
+
+type AllocationInput = { staffId: string; subjectId: string; streamIds: string[]; academicYearId: string };
+
+async function checkAllocation(tenantId: string, data: AllocationInput) {
+  const streamIds = [...new Set((data.streamIds || []).filter(Boolean))];
+  if (!data.staffId) return { error: "Choose a teacher." };
+  if (!data.subjectId) return { error: "Choose a subject." };
+  if (streamIds.length === 0) return { error: "Choose at least one class stream." };
+  const [year, staff, subject, streams] = await Promise.all([
+    prisma.academicYear.findFirst({ where: { id: data.academicYearId, tenantId }, select: { id: true } }),
+    prisma.staff.findFirst({ where: { id: data.staffId, tenantId, status: "ACTIVE" }, select: { id: true } }),
+    prisma.subject.findFirst({ where: { id: data.subjectId, tenantId }, select: { id: true, name: true } }),
+    prisma.stream.findMany({ where: { id: { in: streamIds }, tenantId }, select: { id: true, name: true, class: { select: { name: true } } } }),
+  ]);
+  if (!year) return { error: "There is no active academic year. Set one in the school calendar first." };
+  if (!staff) return { error: "Choose an active teacher." };
+  if (!subject) return { error: "Choose a valid subject." };
+  if (streams.length !== streamIds.length) return { error: "One of the selected streams no longer exists." };
+  return { streamIds, subject, streams };
+}
+
+/** Another teacher already teaching this subject to one of these streams this year. */
+async function subjectTakenBy(tenantId: string, data: AllocationInput, streamIds: string[], ignoreIds: string[] = []) {
+  return prisma.subjectAllocation.findFirst({
+    where: {
+      tenantId,
+      academicYearId: data.academicYearId,
+      subjectId: data.subjectId,
+      streamId: { in: streamIds },
+      staffId: { not: data.staffId },
+      id: { notIn: ignoreIds },
+    },
+    select: { staff: { select: { firstName: true, lastName: true } }, stream: { select: { name: true, class: { select: { name: true } } } } },
+  });
+}
+
 // ── Create ────────────────────────────────────────────────────────────────────
 
-export async function createAllocation(data: {
-  staffId: string;
-  subjectId: string;
-  streamIds: string[];
-  academicYearId: string;
-}) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+export async function createAllocation(data: AllocationInput) {
   try {
-    // Create one SubjectAllocation per stream
-    await prisma.$transaction(
-      data.streamIds.map((streamId) =>
-        prisma.subjectAllocation.create({
-          data: {
-            tenantId: DEFAULT_TENANT_ID,
-            academicYearId: data.academicYearId,
-            staffId: data.staffId,
-            subjectId: data.subjectId,
-            streamId,
-          },
-        })
-      )
-    );
+    const tenantId = await requireTenantId();
+    const v = await checkAllocation(tenantId, data);
+    if ("error" in v) return { success: false, error: v.error };
+    const taken = await subjectTakenBy(tenantId, data, v.streamIds);
+    if (taken) {
+      return { success: false, error: `${taken.staff.firstName} ${taken.staff.lastName} already teaches ${v.subject.name} to ${taken.stream.class.name} ${taken.stream.name}.` };
+    }
+    const res = await prisma.subjectAllocation.createMany({
+      data: v.streamIds.map((streamId) => ({ tenantId, academicYearId: data.academicYearId, staffId: data.staffId, subjectId: data.subjectId, streamId })),
+      skipDuplicates: true,
+    });
+    if (res.count === 0) return { success: false, error: "This teacher already has that subject in the selected streams." };
     revalidatePath(ALLOCATION_PATH);
-    return { success: true };
+    return { success: true, count: res.count };
   } catch (error: any) {
     console.error("Failed to create allocation:", error);
-    return { success: false, error: error.message };
+    return { success: false, error: "Failed to save the allocation." };
   }
 }
 
 // ── Update ────────────────────────────────────────────────────────────────────
-// Update = delete all old allocations for staff+subject, recreate with new streams
+// Replaces a teacher's subject allocation with the new set of streams.
 
-export async function updateAllocation(data: {
-  oldAllocationIds: string[];
-  staffId: string;
-  subjectId: string;
-  streamIds: string[];
-  academicYearId: string;
-}) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+export async function updateAllocation(data: AllocationInput & { oldAllocationIds: string[] }) {
   try {
-    await prisma.$transaction(async (tx) => {
-      // Delete old rows
-      await tx.subjectAllocation.deleteMany({
-        where: { id: { in: data.oldAllocationIds } },
-      });
-      // Recreate with new streams
-      for (const streamId of data.streamIds) {
-        await tx.subjectAllocation.create({
-          data: {
-            tenantId: DEFAULT_TENANT_ID,
-            academicYearId: data.academicYearId,
-            staffId: data.staffId,
-            subjectId: data.subjectId,
-            streamId,
-          },
+    const tenantId = await requireTenantId();
+    const v = await checkAllocation(tenantId, data);
+    if ("error" in v) return { success: false, error: v.error };
+    const old = await prisma.subjectAllocation.findMany({ where: { id: { in: data.oldAllocationIds || [] }, tenantId }, select: { id: true } });
+    if (old.length === 0) return { success: false, error: "Allocation not found." };
+    const oldIds = old.map((o) => o.id);
+    const taken = await subjectTakenBy(tenantId, data, v.streamIds, oldIds);
+    if (taken) {
+      return { success: false, error: `${taken.staff.firstName} ${taken.staff.lastName} already teaches ${v.subject.name} to ${taken.stream.class.name} ${taken.stream.name}.` };
+    }
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.subjectAllocation.deleteMany({ where: { id: { in: oldIds }, tenantId } });
+        await tx.subjectAllocation.createMany({
+          data: v.streamIds.map((streamId) => ({ tenantId, academicYearId: data.academicYearId, staffId: data.staffId, subjectId: data.subjectId, streamId })),
+          skipDuplicates: true,
         });
-      }
-    });
+      },
+      { maxWait: 15000, timeout: 30000 }
+    );
     revalidatePath(ALLOCATION_PATH);
     return { success: true };
   } catch (error: any) {
     console.error("Failed to update allocation:", error);
-    return { success: false, error: error.message };
+    return { success: false, error: "Failed to update the allocation." };
   }
 }
 
@@ -231,13 +255,13 @@ export async function updateAllocation(data: {
 
 export async function deleteAllocation(allocationIds: string[]) {
   try {
-    await prisma.subjectAllocation.deleteMany({
-      where: { id: { in: allocationIds } },
-    });
+    const tenantId = await requireTenantId();
+    const res = await prisma.subjectAllocation.deleteMany({ where: { id: { in: allocationIds || [] }, tenantId } });
+    if (res.count === 0) return { success: false, error: "Allocation not found." };
     revalidatePath(ALLOCATION_PATH);
     return { success: true };
   } catch (error: any) {
     console.error("Failed to delete allocation:", error);
-    return { success: false, error: error.message };
+    return { success: false, error: "Failed to delete the allocation." };
   }
 }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Download, Filter, Search, BookOpen, Layers, Users, CalendarDays, Settings, BookCopy, GraduationCap, PenTool, LibraryBig, Users2Icon } from "lucide-react";
 import { getCurriculumLayoutStats } from "@/app/actions/academic";
+import { getSubjects } from "@/app/actions/subjects";
 
 const TABS = [
   { name: "Overview",       href: "/dashboard/academics/curriculum",                  icon: BookOpen,    desc: "Curriculum status" },
@@ -21,7 +22,7 @@ export default function CurriculumLayout({ children }: { children: React.ReactNo
     { label: "Active Subjects",    value: "...",    sub: "Across all grades", color: "from-primary-800 to-primary-900" },
     { label: "Total Classes",      value: "...",   sub: "Registered classes",  color: "from-indigo-600 to-violet-700" },
     { label: "Active Terms",       value: "...",   sub: "Currently active",  color: "from-emerald-600 to-teal-700" },
-    { label: "Pending Reviews",    value: "12",    sub: "Action required",   color: "from-amber-500 to-orange-600" },
+    { label: "Pending Reviews",    value: "...",   sub: "Lesson plans",      color: "from-amber-500 to-orange-600" },
   ]);
 
   useEffect(() => {
@@ -32,14 +33,39 @@ export default function CurriculumLayout({ children }: { children: React.ReactNo
           { label: "Active Subjects", value: data.totalSubjects.toString(), sub: "Across all grades", color: "from-primary-800 to-primary-900" },
           { label: "Total Classes", value: data.totalClasses.toString(), sub: "Registered classes", color: "from-indigo-600 to-violet-700" },
           { label: "Active Terms", value: data.activeTerms.toString(), sub: "Currently active", color: "from-emerald-600 to-teal-700" },
-          { label: "Pending Reviews", value: "0", sub: "Action required", color: "from-amber-500 to-orange-600" },
+          { label: "Pending Reviews", value: data.pendingReviews.toString(), sub: "Lesson plans", color: "from-amber-500 to-orange-600" },
         ]);
       } catch (err) {
         console.error("Failed to load curriculum stats", err);
       }
     }
     loadStats();
-  }, []);
+  }, [pathname]);
+
+  const [exporting, setExporting] = useState(false);
+  // Downloads the subject list (the school's syllabus outline) as CSV.
+  const exportSyllabus = async () => {
+    setExporting(true);
+    try {
+      const subjects = await getSubjects();
+      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const rows = [
+        ["Code", "Subject", "Type", "Weekly lessons (active term)", "Competencies", "Teacher allocations", "Lesson plans"],
+        ...subjects.map((s: any) => [s.code, s.name, s.isCoreSubject ? "Core" : "Elective", s._count?.timetableSlots ?? 0, s._count?.competencies ?? 0, s._count?.allocations ?? 0, s._count?.lessonPlans ?? 0]),
+      ];
+      const blob = new Blob([rows.map((r) => r.map(esc).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `syllabus-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (err) {
+      console.error(err);
+      alert("Could not export the syllabus.");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-16">
@@ -77,11 +103,11 @@ export default function CurriculumLayout({ children }: { children: React.ReactNo
 
         {/* CTA buttons row */}
         <div className="relative z-10 px-6 pb-4 flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
+          <Link href="/dashboard/academics/curriculum/learning-areas" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
             <PenTool className="w-3.5 h-3.5" /> Edit Framework
-          </button>
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all">
-            <Download className="w-3.5 h-3.5" /> Export Syllabus
+          </Link>
+          <button type="button" onClick={exportSyllabus} disabled={exporting} className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all disabled:opacity-50">
+            <Download className="w-3.5 h-3.5" /> {exporting ? "Exporting..." : "Export Syllabus"}
           </button>
         </div>
       </div>

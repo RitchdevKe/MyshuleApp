@@ -152,6 +152,16 @@ model Tenant {
   refunds               Refund[]
   aiDailyBriefs         AiDailyBrief[]
   aiFaqCaches           AiFaqCache[]
+  periods               Period[]
+  timetableSlots        TimetableSlot[]
+  lessonPlans           LessonPlan[]
+  assignments           Assignment[]
+  competencies          Competency[]
+  rubrics               Rubric[]
+  cbcAssessments        CbcAssessment[]
+  teachingRecords       TeachingRecord[]
+  schoolEvents          SchoolEvent[]
+  learningResources     LearningResource[]
 }
 
 model SystemModule {
@@ -217,6 +227,8 @@ model AcademicTerm {
   attendanceRegisters AttendanceRegister[]
   exams               Exam[]
   invoices            Invoice[]
+  timetableSlots      TimetableSlot[]
+  cbcAssessments      CbcAssessment[]
 }
 
 model User {
@@ -335,6 +347,8 @@ model Student {
   welfareSessions            WelfareSession[]
   mealAttendances            MealAttendance[]
   payments                   Payment[]
+  assignmentSubmissions      AssignmentSubmission[]
+  cbcAssessments             CbcAssessment[]
 
   @@unique([tenantId, admissionNumber])
 }
@@ -412,34 +426,47 @@ model Staff {
   stores                Store[]
   vehicles              Vehicle[]
   trips                 Trip[]
+  timetableSlots        TimetableSlot[]
+  lessonPlans           LessonPlan[]
+  assignments           Assignment[]
+  teachingRecords       TeachingRecord[]
 
   @@unique([tenantId, employeeNumber])
 }
 
 model Subject {
-  id            String              @id @default(uuid())
-  tenantId      String
-  name          String
-  code          String
-  isCoreSubject Boolean             @default(true)
-  examResults   ExamResult[]
-  tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  allocations   SubjectAllocation[]
+  id                String              @id @default(uuid())
+  tenantId          String
+  name              String
+  code              String
+  isCoreSubject     Boolean             @default(true)
+  examResults       ExamResult[]
+  tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  allocations       SubjectAllocation[]
+  timetableSlots    TimetableSlot[]
+  lessonPlans       LessonPlan[]
+  assignments       Assignment[]
+  competencies      Competency[]
+  rubrics           Rubric[]
+  cbcAssessments    CbcAssessment[]
+  learningResources LearningResource[]
 
   @@unique([tenantId, code])
 }
 
 model Class {
-  id            String              @id @default(uuid())
-  tenantId      String
-  branchId      String
-  name          String
-  announcements Announcement[]
-  branch        Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  feeStructures FeeStructure[]
-  streams       Stream[]
-  enrollments   StudentEnrollment[]
+  id                String              @id @default(uuid())
+  tenantId          String
+  branchId          String
+  name              String
+  announcements     Announcement[]
+  branch            Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  feeStructures     FeeStructure[]
+  streams           Stream[]
+  enrollments       StudentEnrollment[]
+  lessonPlans       LessonPlan[]
+  learningResources LearningResource[]
 
   @@unique([tenantId, name])
 }
@@ -457,6 +484,8 @@ model Stream {
   tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   enrollments         StudentEnrollment[]
   allocations         SubjectAllocation[]
+  timetableSlots      TimetableSlot[]
+  assignments         Assignment[]
 
   @@unique([classId, name])
 }
@@ -479,17 +508,18 @@ model StudentEnrollment {
 }
 
 model SubjectAllocation {
-  id             String       @id @default(uuid())
-  tenantId       String
-  academicYearId String
-  staffId        String
-  subjectId      String
-  streamId       String
-  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
-  staff          Staff        @relation(fields: [staffId], references: [id], onDelete: Cascade)
-  stream         Stream       @relation(fields: [streamId], references: [id], onDelete: Cascade)
-  subject        Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id              String           @id @default(uuid())
+  tenantId        String
+  academicYearId  String
+  staffId         String
+  subjectId       String
+  streamId        String
+  academicYear    AcademicYear     @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  staff           Staff            @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  stream          Stream           @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  subject         Subject          @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  teachingRecords TeachingRecord[]
 
   @@unique([academicYearId, staffId, subjectId, streamId])
 }
@@ -623,6 +653,10 @@ model Exam {
   tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   examResults    ExamResult[]
   reportCards    ReportCard[]
+  category       String       @default("Main Exam") // Main Exam, CAT, Quiz
+  classId        String?
+  subjectId      String?
+  status         String       @default("Draft") // Draft, Scheduled, Marking, Published
 }
 
 model ExamResult {
@@ -2477,4 +2511,233 @@ model AiSystemState {
   updatedAt DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+// ---------- Academics: scheduling, teaching and assessment ----------
+
+/// A slot in the school's daily bell schedule (lessons, breaks, lunch, assembly).
+model Period {
+  id        String          @id @default(uuid())
+  tenantId  String
+  name      String
+  startTime String // "HH:MM"
+  endTime   String // "HH:MM"
+  type      String          @default("LESSON") // LESSON, BREAK, LUNCH, ASSEMBLY, OTHER
+  sortOrder Int             @default(0)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  slots     TimetableSlot[]
+
+  @@unique([tenantId, name])
+}
+
+/// One lesson in a stream's weekly timetable for a term.
+model TimetableSlot {
+  id             String       @id @default(uuid())
+  tenantId       String
+  academicTermId String
+  streamId       String
+  dayOfWeek      Int // 1 = Monday ... 6 = Saturday
+  periodId       String
+  subjectId      String
+  staffId        String?
+  room           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  academicTerm   AcademicTerm @relation(fields: [academicTermId], references: [id], onDelete: Cascade)
+  stream         Stream       @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  period         Period       @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  subject        Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  staff          Staff?       @relation(fields: [staffId], references: [id], onDelete: SetNull)
+
+  @@unique([academicTermId, streamId, dayOfWeek, periodId])
+  @@index([tenantId, academicTermId, staffId])
+}
+
+model LessonPlan {
+  id          String   @id @default(uuid())
+  tenantId    String
+  subjectId   String
+  classId     String
+  staffId     String
+  week        String
+  topic       String
+  objectives  String
+  activities  String
+  resources   String?
+  status      String   @default("DRAFT") // DRAFT, PENDING_REVIEW, APPROVED
+  reviewNotes String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subject     Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  class       Class    @relation(fields: [classId], references: [id], onDelete: Cascade)
+  staff       Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+}
+
+model Assignment {
+  id          String                 @id @default(uuid())
+  tenantId    String
+  title       String
+  description String?
+  subjectId   String
+  streamId    String
+  staffId     String
+  dueDate     DateTime
+  maxScore    Float?
+  status      String                 @default("DRAFT") // DRAFT, PUBLISHED, CLOSED
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subject     Subject                @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  stream      Stream                 @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  staff       Staff                  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  submissions AssignmentSubmission[]
+
+  @@index([tenantId, status])
+}
+
+model AssignmentSubmission {
+  id           String     @id @default(uuid())
+  assignmentId String
+  studentId    String
+  submittedAt  DateTime   @default(now())
+  score        Float?
+  feedback     String?
+  assignment   Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student      Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, studentId])
+}
+
+/// CBC competency (learning outcome) for a grade level.
+model Competency {
+  id          String   @id @default(uuid())
+  tenantId    String
+  code        String
+  name        String
+  description String?
+  gradeLevel  String
+  subjectId   String?
+  status      String   @default("ACTIVE") // ACTIVE, DRAFT
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subject     Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+}
+
+/// Assessment rubric: criteria rows x performance levels.
+model Rubric {
+  id        String   @id @default(uuid())
+  tenantId  String
+  name      String
+  type      String   @default("Standard")
+  strand    String?
+  subjectId String?
+  criteria  Json     @default("[]") // string[]
+  levels    Json     @default("[]") // { label: string; score: number }[]
+  status    String   @default("ACTIVE") // ACTIVE, DRAFT
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subject   Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, name])
+}
+
+/// One CBC observation: a learner's achievement level (1-4) on a strand / sub-strand.
+model CbcAssessment {
+  id             String        @id @default(uuid())
+  tenantId       String
+  studentId      String
+  subjectId      String
+  academicTermId String?
+  strand         String
+  subStrand      String?
+  indicator      String?
+  level          Int // 4 Exceeding, 3 Meeting, 2 Approaching, 1 Below Expectation
+  remarks        String?
+  assessedOn     DateTime
+  createdById    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student        Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject        Subject       @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  academicTerm   AcademicTerm? @relation(fields: [academicTermId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, studentId])
+  @@index([tenantId, subjectId])
+}
+
+/// Teaching & revision resource shared as a link: notes, videos, past papers, e-learning modules.
+model LearningResource {
+  id              String   @id @default(uuid())
+  tenantId        String
+  kind            String // MATERIAL, VIDEO, PAST_PAPER, ELEARNING
+  title           String
+  description     String?
+  subjectId       String?
+  classId         String?
+  url             String?
+  format          String? // PDF, Document, Slides, Link, YouTube, Quiz...
+  durationMinutes Int?
+  year            Int?
+  paperType       String? // e.g. End Term, Mock, KJSEA, KPSEA
+  status          String   @default("PUBLISHED") // PUBLISHED, DRAFT
+  views           Int      @default(0)
+  createdById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subject         Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  class           Class?   @relation(fields: [classId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, kind])
+}
+
+/// Teacher's professional records (schemes, meeting notes, learner support logs...).
+model TeachingRecord {
+  id                  String             @id @default(uuid())
+  tenantId            String
+  title               String
+  category            String
+  notes               String?
+  staffId             String
+  subjectAllocationId String?
+  recordDate          DateTime
+  status              String             @default("ACTIVE") // ACTIVE, ARCHIVED
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  tenant              Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  staff               Staff              @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  subjectAllocation   SubjectAllocation? @relation(fields: [subjectAllocationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, category])
+}
+
+model SchoolEvent {
+  id          String   @id @default(uuid())
+  tenantId    String
+  title       String
+  type        String   @default("Academic") // Academic, Sports, Cultural, Meeting, Holiday, Other
+  date        DateTime
+  startTime   String?
+  endTime     String?
+  location    String?
+  audience    String   @default("Whole School")
+  description String?
+  status      String   @default("SCHEDULED") // SCHEDULED, CANCELLED, COMPLETED
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, date])
 }

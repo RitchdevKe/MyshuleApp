@@ -28,17 +28,17 @@ export default function SchedulingLayout({ children }: { children: React.ReactNo
       try {
         const data = await getSchedulingLayoutStats();
         setStats([
-          { label: "Active Timetables", value: data.activeTimetables.toString(), sub: "For this term", color: "from-primary-800 to-primary-900" },
+          { label: "Active Timetables", value: data.activeTimetables.toString(), sub: "Streams this term", color: "from-primary-800 to-primary-900" },
           { label: "Upcoming Events", value: data.upcomingEvents.toString(), sub: "Next 30 days", color: "from-emerald-600 to-teal-700" },
-          { label: "Daily Periods", value: data.dailyPeriods.toString(), sub: "Standard day", color: "from-indigo-600 to-violet-700" },
-          { label: "Conflicts", value: data.conflicts.toString(), sub: "All resolved", color: "from-amber-500 to-orange-600" },
+          { label: "Daily Periods", value: data.dailyPeriods.toString(), sub: "Teaching periods", color: "from-indigo-600 to-violet-700" },
+          { label: "Conflicts", value: data.conflicts.toString(), sub: data.conflicts ? "Teacher double-bookings" : "None found", color: "from-amber-500 to-orange-600" },
         ]);
       } catch (err) {
         console.error("Failed to load scheduling stats", err);
       }
     }
     loadStats();
-  }, []);
+  }, [pathname]);
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-16">
@@ -72,12 +72,12 @@ export default function SchedulingLayout({ children }: { children: React.ReactNo
         </div>
 
         <div className="relative z-10 px-6 pb-4 flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
+          <Link href="/dashboard/settings/academic/timetable" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white bg-secondary-500 hover:bg-secondary-600 rounded-xl shadow-md shadow-secondary-500/30 hover:-translate-y-0.5 transition-all">
             <Settings className="w-3.5 h-3.5" /> Schedule Settings
-          </button>
-          <button className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all">
-            <Download className="w-3.5 h-3.5" /> Export Timetables
-          </button>
+          </Link>
+          <Link href="/dashboard/timetable" className="flex items-center gap-2 px-4 py-2 text-xs font-black text-white/80 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all">
+            <Download className="w-3.5 h-3.5" /> View &amp; Print Timetables
+          </Link>
         </div>
       </div>
 

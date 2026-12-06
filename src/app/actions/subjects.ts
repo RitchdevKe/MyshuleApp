@@ -27,7 +27,18 @@ export async function getSubjects() {
   return await prisma.subject.findMany({
     where: { tenantId },
     orderBy: { name: "asc" },
-    include: { _count: { select: { examResults: true, allocations: true } } },
+    include: {
+      _count: {
+        select: {
+          examResults: true,
+          allocations: true,
+          competencies: true,
+          lessonPlans: true,
+          // Weekly lessons = timetable slots in the active term.
+          timetableSlots: { where: { academicTerm: { isActiveTerm: true } } },
+        },
+      },
+    },
   });
 }
 
@@ -67,7 +78,7 @@ export async function deleteSubject(id: string) {
     const tenantId = await requireTenantId();
     const subject = await prisma.subject.findFirst({
       where: { id, tenantId },
-      include: { _count: { select: { examResults: true, allocations: true } } },
+      include: { _count: { select: { examResults: true, allocations: true, timetableSlots: true, lessonPlans: true, assignments: true } } },
     });
     if (!subject) return { success: false, error: "Subject not found." };
     const c = subject._count;
@@ -76,6 +87,10 @@ export async function deleteSubject(id: string) {
         success: false,
         error: `Cannot delete ${subject.name}: it has ${c.examResults} exam result(s) and ${c.allocations} teacher allocation(s). Deleting it would erase those records.`,
       };
+    }
+    const linked = c.timetableSlots + c.lessonPlans + c.assignments;
+    if (linked) {
+      return { success: false, error: `Cannot delete ${subject.name}: it is used by ${c.timetableSlots} timetable lesson(s), ${c.lessonPlans} lesson plan(s) and ${c.assignments} assignment(s).` };
     }
     await prisma.subject.delete({ where: { id: subject.id } });
     revalidateSubjects();

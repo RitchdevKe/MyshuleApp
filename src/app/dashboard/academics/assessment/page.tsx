@@ -1,203 +1,102 @@
-"use client";
+import Link from "next/link";
+import { Calendar, ClipboardEdit, GraduationCap, Trophy, LayoutList, Plus, AlertTriangle } from "lucide-react";
+import { getAssessmentOverview } from "@/app/actions/assessment";
 
-import React, { useState } from "react";
-import { FileEdit, Trophy, LineChart, FileQuestion, BookMarked, Activity, Plus, Play, FileText, Calendar } from "lucide-react";
+const LEVEL_BAR: Record<number, string> = { 4: "bg-emerald-500", 3: "bg-blue-500", 2: "bg-amber-500", 1: "bg-rose-500" };
+const LEVEL_SHORT: Record<number, string> = { 4: "EE", 3: "ME", 2: "AE", 1: "BE" };
 
-export default function AssessmentWorkspace() {
-  const [activeTab, setActiveTab] = useState("overview");
+function daysBetween(from: string, to: string) {
+  return Math.round((new Date(`${to}T00:00:00`).getTime() - new Date(`${from}T00:00:00`).getTime()) / 86400000);
+}
 
-  // UI Modal state
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [modalTitle, setModalTitle] = useState("");
-
-  // Simulated state data (ready for backend connection)
-  const [upcomingAssessments, setUpcomingAssessments] = useState([
-    { id: "1", type: "End of Term", title: "Term 2 Finals", status: "Upcoming", daysLeft: 14, icon: Calendar },
-    { id: "2", type: "Continuous", title: "Mid-Term Test", status: "Upcoming", daysLeft: 5, icon: Activity },
-  ]);
-
-  const [activeCbts, setActiveCbts] = useState([
-    { id: "1", title: "Form 4 Mock (Math)", completed: 120, total: 150 },
-    { id: "2", title: "Form 3 Science Quiz", completed: 45, total: 80 },
-  ]);
-
-  const tabs = [
-    { id: "overview", label: "Overview", icon: Activity },
-    { id: "examinations", label: "Examinations", icon: FileEdit },
-    { id: "continuous", label: "Continuous Assessment", icon: LineChart },
-    { id: "cbc-rubrics", label: "CBC Rubrics", icon: BookMarked },
-    { id: "cbt", label: "CBT System", icon: FileQuestion },
-    { id: "results", label: "Results & Grading", icon: Trophy },
-  ];
-
-  const handleQuickAction = (title: string) => {
-    setModalTitle(title);
-    setIsModalOpen(true);
-  };
+export default async function AssessmentOverviewPage() {
+  const o = await getAssessmentOverview();
+  const totalCbc = o.distribution.reduce((n, d) => n + d.count, 0);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-12 relative">
-      {/* Contextual Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-primary-900 p-5 rounded-3xl border border-primary-800 shadow-lg shadow-primary-900/20">
-        <div>
-          <h1 className="text-3xl font-black text-white tracking-tight">Assessment & Exams</h1>
-          <p className="text-sm text-primary-100 font-medium mt-1">
-            Exam management, CBC rubrics, Computer Based Testing, and grading scales.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <div className="flex flex-wrap gap-3">
+        <Link href="/dashboard/academics/assessment/continuous" className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 text-white rounded-xl text-sm font-black shadow-md hover:bg-primary-800"><Plus className="w-4 h-4" /> Exams, CATs &amp; Marks</Link>
+        <Link href="/dashboard/academics/assessment/cbc" className="flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl text-sm font-bold shadow-sm hover:bg-slate-50"><GraduationCap className="w-4 h-4 text-emerald-600" /> Record CBC Assessment</Link>
+        <Link href="/dashboard/reports/academic/performance" className="flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl text-sm font-bold shadow-sm hover:bg-slate-50"><Trophy className="w-4 h-4 text-indigo-500" /> Performance Reports</Link>
       </div>
 
-      {/* Dynamic Tab Navigation */}
-      <div className="flex space-x-2 bg-white/40 p-1.5 rounded-2xl overflow-x-auto border border-white/60 backdrop-blur-md shadow-sm hide-scrollbar">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl whitespace-nowrap transition-all duration-300 ${
-                isActive
-                  ? "bg-white text-rose-700 shadow-sm border border-rose-100"
-                  : "text-slate-500 hover:text-slate-800 hover:bg-white/50 border border-transparent"
-              }`}
-            >
-              <Icon className={`w-4 h-4 ${isActive ? 'text-rose-500' : 'text-slate-400'}`} />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section className="bg-white/80 backdrop-blur-lg border border-slate-200/80 rounded-3xl shadow-sm p-6">
+          <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4 flex items-center gap-2"><Calendar className="w-4 h-4 text-slate-400" /> Upcoming &amp; Running</h3>
+          {o.upcoming.length === 0 ? (
+            <p className="text-sm font-medium text-slate-500">Nothing scheduled. <Link href="/dashboard/academics/assessment/continuous" className="underline text-primary-700">Create an assessment</Link>.</p>
+          ) : (
+            <ul className="space-y-3">
+              {o.upcoming.map((e) => {
+                const d = daysBetween(o.today, e.startDate);
+                return (
+                  <li key={e.id} className="flex items-center justify-between p-3 rounded-2xl border border-rose-100 bg-rose-50/60">
+                    <div>
+                      <p className="text-[11px] font-black text-rose-600 uppercase tracking-wider">{e.category}</p>
+                      <p className="font-black text-slate-800">{e.name}</p>
+                      <p className="text-xs font-bold text-slate-500">{e.context || "All classes"}</p>
+                    </div>
+                    <span className="text-xs font-black text-slate-600 text-right whitespace-nowrap">{d > 0 ? `In ${d} day${d === 1 ? "" : "s"}` : "In progress"}<span className="block text-[11px] text-slate-400">{e.startDate}</span></span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
 
-      {/* Tab Content */}
-      <div className="bg-white/80 backdrop-blur-lg border border-slate-200/80 rounded-3xl shadow-sm min-h-[500px]">
-        {activeTab === "overview" && (
-          <div className="p-6 space-y-8">
-            
-            {/* Quick Actions */}
-            <div>
-              <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4 flex items-center gap-2">
-                <Activity className="w-4 h-4 text-slate-400" /> Quick Actions
-              </h3>
-              <div className="flex flex-wrap gap-3">
-                <button 
-                  onClick={() => handleQuickAction("Create New Assessment")}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 text-white rounded-xl text-sm font-black shadow-md shadow-primary-900/20 hover:bg-primary-800 hover:-translate-y-0.5 transition-all"
-                >
-                  <Plus className="w-4 h-4" /> Create Assessment
-                </button>
-                <button 
-                  onClick={() => handleQuickAction("Start New CBT Session")}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl text-sm font-bold shadow-sm hover:bg-slate-50 transition-all"
-                >
-                  <Play className="w-4 h-4 text-emerald-500" /> Start CBT
-                </button>
-                <button 
-                  onClick={() => handleQuickAction("Generate Result Reports")}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl text-sm font-bold shadow-sm hover:bg-slate-50 transition-all"
-                >
-                  <FileText className="w-4 h-4 text-indigo-500" /> Generate Reports
-                </button>
-              </div>
-            </div>
+        <section className="bg-white/80 backdrop-blur-lg border border-slate-200/80 rounded-3xl shadow-sm p-6">
+          <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4 flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-amber-500" /> Results Not Yet Published</h3>
+          {o.pending.length === 0 ? (
+            <p className="text-sm font-medium text-slate-500">All finished assessments are published.</p>
+          ) : (
+            <ul className="space-y-3">
+              {o.pending.map((e) => (
+                <li key={e.id} className="flex items-center justify-between p-3 rounded-2xl border border-amber-100 bg-amber-50/60">
+                  <div>
+                    <p className="font-black text-slate-800">{e.name}</p>
+                    <p className="text-xs font-bold text-slate-500">{e.category} · ended {e.endDate} · {e.results} mark(s) entered</p>
+                  </div>
+                  <Link href="/dashboard/academics/assessment/continuous" className="flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-primary-700"><ClipboardEdit className="w-3.5 h-3.5" /> {e.status}</Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-            {/* Overview Stats */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              
-              {/* Upcoming Assessments */}
-              {upcomingAssessments.map((assessment) => (
-                <div key={assessment.id} className="bg-rose-50 border border-rose-100 rounded-2xl p-6 relative overflow-hidden group">
-                  <div className="absolute right-0 top-0 opacity-10">
-                     <FileEdit className="w-24 h-24 -mt-4 -mr-4" />
-                  </div>
-                  <div className="text-xs font-black text-rose-600 uppercase tracking-wider mb-2">{assessment.type}</div>
-                  <div className="text-xl font-black text-rose-900 mb-1">{assessment.title}</div>
-                  <div className="text-sm font-bold text-slate-600 flex items-center gap-1.5 mt-2">
-                    <Calendar className="w-4 h-4 text-slate-400" />
-                    Starts in {assessment.daysLeft} days
-                  </div>
+        <section className="bg-white/80 backdrop-blur-lg border border-slate-200/80 rounded-3xl shadow-sm p-6">
+          <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-1">CBC Levels {o.termName ? `· ${o.termName}` : ""}</h3>
+          <p className="text-xs font-bold text-slate-400 mb-4">{totalCbc} assessment record(s)</p>
+          {totalCbc === 0 ? <p className="text-sm font-medium text-slate-500">No CBC assessments recorded this term.</p> : (
+            <div className="space-y-3">
+              {o.distribution.map((d) => (
+                <div key={d.level}>
+                  <div className="flex justify-between text-xs font-bold text-slate-600 mb-1"><span>{d.label}</span><span>{d.count} ({Math.round((d.count / totalCbc) * 100)}%)</span></div>
+                  <div className="h-2 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${LEVEL_BAR[d.level]}`} style={{ width: `${(d.count / totalCbc) * 100}%` }} /></div>
                 </div>
               ))}
+            </div>
+          )}
+          <div className="mt-5 flex gap-4 text-xs font-bold text-slate-500">
+            <Link href="/dashboard/academics/assessment/competencies" className="flex items-center gap-1 hover:text-primary-700"><Trophy className="w-3.5 h-3.5" /> {o.competencies} active competencies</Link>
+            <Link href="/dashboard/academics/assessment/rubrics" className="flex items-center gap-1 hover:text-primary-700"><LayoutList className="w-3.5 h-3.5" /> {o.rubrics} active rubrics</Link>
+          </div>
+        </section>
 
-              {/* Active CBTs */}
-              {activeCbts.map((cbt) => (
-                <div key={cbt.id} className="bg-white border border-slate-200 rounded-2xl p-6 relative overflow-hidden shadow-sm">
-                  <div className="text-xs font-black text-slate-500 uppercase tracking-wider mb-2">Active CBT</div>
-                  <div className="text-xl font-black text-slate-800 mb-1">{cbt.title}</div>
-                  <div className="mt-3">
-                    <div className="flex justify-between text-xs font-bold text-slate-600 mb-1">
-                      <span>Progress</span>
-                      <span className="text-emerald-600">{cbt.completed}/{cbt.total}</span>
-                    </div>
-                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div 
-                        className="h-full bg-emerald-500 rounded-full transition-all duration-500" 
-                        style={{ width: `${(cbt.completed / cbt.total) * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
+        <section className="bg-white/80 backdrop-blur-lg border border-slate-200/80 rounded-3xl shadow-sm p-6">
+          <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4">Recent CBC Records</h3>
+          {o.recent.length === 0 ? <p className="text-sm font-medium text-slate-500">None yet.</p> : (
+            <ul className="divide-y divide-slate-100">
+              {o.recent.map((r) => (
+                <li key={r.id} className="py-2.5 flex items-center justify-between">
+                  <div><p className="text-sm font-bold text-slate-800">{r.student}</p><p className="text-xs font-bold text-slate-500">{r.subject} · {r.strand} · {r.assessedOn}</p></div>
+                  <span className={`text-[11px] font-black text-white px-2 py-0.5 rounded-md ${LEVEL_BAR[r.level]}`}>{LEVEL_SHORT[r.level]}</span>
+                </li>
               ))}
-
-            </div>
-          </div>
-        )}
-
-        {activeTab !== "overview" && (
-          <div className="p-12 flex flex-col items-center justify-center text-center h-full min-h-[400px]">
-            <div className="w-16 h-16 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mb-4">
-              {React.createElement(tabs.find(t => t.id === activeTab)?.icon || Activity, { className: "w-8 h-8" })}
-            </div>
-            <h3 className="text-xl font-black text-slate-800">Coming Soon</h3>
-            <p className="text-sm font-medium text-slate-500 max-w-md mt-2">
-              The {tabs.find(t => t.id === activeTab)?.label} workspace is currently being built.
-            </p>
-          </div>
-        )}
+            </ul>
+          )}
+        </section>
       </div>
-
-      {/* Standard UI Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-xl font-black text-slate-800">{modalTitle}</h3>
-              <button 
-                onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 transition-colors"
-              >
-                &times;
-              </button>
-            </div>
-            <div className="space-y-4 mb-6">
-              <p className="text-sm font-medium text-slate-500">
-                This action is currently simulated. Backend connection to Prisma models will be established here.
-              </p>
-              {/* Placeholder form elements to represent structure ready for connection */}
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Name / Title</label>
-                  <input type="text" className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500" placeholder="Enter details..." />
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-3">
-              <button 
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-all"
-              >
-                Cancel
-              </button>
-              <button 
-                onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-sm font-black text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-md transition-all"
-              >
-                Confirm
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

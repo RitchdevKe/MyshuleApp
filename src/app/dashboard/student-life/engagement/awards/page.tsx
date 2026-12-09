@@ -1,11 +1,18 @@
 import React from "react";
-import { getStudents } from "./actions";
-import AwardsClient from "./AwardsClient";
+import { Award } from "lucide-react";
+import ComingSoon from "../_components/ComingSoon";
 
-export default async function EngagementAwardsPage() {
-  const students = await getStudents();
-
+export default function EngagementAwardsPage() {
   return (
-    <AwardsClient students={students} />
+    <ComingSoon
+      icon={Award}
+      title="Awards & Recognition"
+      description="Record awards given to students (title, category, date, who awarded it) and show them on the student passport."
+      needs="the school's database has no awards table yet."
+      links={[
+        { href: "/dashboard/student-life/activities/achievements", label: "Activity achievements" },
+        { href: "/dashboard/student-life/engagement/overview", label: "Student passport" },
+      ]}
+    />
   );
 }

@@ -1,38 +1,8 @@
 import React from "react";
-import prisma from "@/lib/prisma";
 import AdjustmentsClient from "./AdjustmentsClient";
+import { getRecentAdjustments, searchInvoices } from "./actions";
 
 export default async function AdjustmentsPage() {
-  const tenant = await prisma.tenant.findFirst();
-
-  let adjustments = [];
-  let invoices = [];
-
-  if (tenant) {
-    // Fetch adjustments (simulate by filtering invoice items with "Adjustment" in description)
-    adjustments = await prisma.invoiceItem.findMany({
-      where: {
-        invoice: { tenantId: tenant.id },
-        description: { contains: "Adjustment", mode: "insensitive" }
-      },
-      include: {
-        invoice: {
-          include: { student: true }
-        }
-      },
-      orderBy: {
-        id: "desc"
-      }
-    });
-
-    invoices = await prisma.invoice.findMany({
-      where: { tenantId: tenant.id },
-      include: { student: true },
-      orderBy: {
-        invoiceNumber: "desc"
-      }
-    });
-  }
-
+  const [adjustments, invoices] = await Promise.all([getRecentAdjustments(), searchInvoices()]);
   return <AdjustmentsClient adjustments={adjustments} invoices={invoices} />;
 }

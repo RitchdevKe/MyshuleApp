@@ -1,25 +1,7 @@
-import React from "react";
-import prisma from "@/lib/prisma";
-import ClubsClient from "./ClubsClient";
+import ActivityRegistryClient from "../_components/ActivityRegistryClient";
+import { getActivityRegistry } from "@/app/actions/student-life/activities";
 
 export default async function ClubsPage() {
-  const clubs = await prisma.extracurricularActivity.findMany({
-    where: { activityType: "CLUB" },
-    include: {
-      patron: true,
-      memberships: true,
-    },
-    orderBy: { name: "asc" },
-  });
-
-  const staff = await prisma.staff.findMany({
-    orderBy: { firstName: "asc" },
-  });
-
-  const students = await prisma.student.findMany({
-    orderBy: { firstName: "asc" },
-    take: 200,
-  });
-
-  return <ClubsClient initialClubs={clubs} staff={staff} students={students} />;
+  const data = await getActivityRegistry("CLUB");
+  return <ActivityRegistryClient kind="CLUB" data={data} />;
 }

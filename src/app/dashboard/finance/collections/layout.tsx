@@ -24,10 +24,10 @@ export default function CollectionsLayout({ children }: { children: React.ReactN
           <p className="text-sm text-primary-200 font-medium mt-1">Manage incoming payments, allocations, refunds, and debt recovery.</p>
         </div>
         <div className="flex gap-3">
-          <button className="flex items-center gap-2 px-4 py-2.5 bg-white text-primary-900 rounded-xl font-bold text-sm transition-all shadow-sm hover:bg-slate-50">
+          <Link href="/dashboard/finance/collections/payments-receipts?new=1" className="flex items-center gap-2 px-4 py-2.5 bg-white text-primary-900 rounded-xl font-bold text-sm transition-all shadow-sm hover:bg-slate-50">
             <Plus className="w-4 h-4" />
             Receive Payment
-          </button>
+          </Link>
         </div>
       </div>
 

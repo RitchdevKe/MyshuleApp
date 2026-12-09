@@ -1,301 +1,191 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import { Coins, Plus, Wallet, FileText, CheckCircle2, XCircle, Search, Filter } from "lucide-react";
-import { topUpFloat, logExpense } from "./actions";
-import type { PettyCashAccount, PettyCashTransaction } from "@prisma/client";
-import { format } from "date-fns";
+import { useRouter } from "next/navigation";
+import { Coins, Plus, Wallet, FileText, X, Trash2, Pencil } from "lucide-react";
+import { createPettyCashAccount, topUpFloat, logExpense, voidPettyCashTransaction, updatePettyCashAccount } from "./actions";
 
-export function PettyCashClient({
-  account,
-  transactions,
-  spentThisMonth
-}: {
-  account: PettyCashAccount | null;
-  transactions: PettyCashTransaction[];
-  spentThisMonth: number;
-}) {
-  const [isPending, startTransition] = useTransition();
-  const [showTopUp, setShowTopUp] = useState(false);
-  const [showLogExpense, setShowLogExpense] = useState(false);
-  
-  const [topUpAmount, setTopUpAmount] = useState("");
-  
-  const [expenseAmount, setExpenseAmount] = useState("");
-  const [expenseDesc, setExpenseDesc] = useState("");
-  const [expenseCategory, setExpenseCategory] = useState("Office Supplies");
-  const [expenseReqBy, setExpenseReqBy] = useState("");
+type Box = { id: string; name: string; balance: number; isActive: boolean; spentThisMonth: number };
+type Txn = { id: string; accountId: string; accountName: string; type: string; amount: number; description: string; date: string; by: string | null };
+type Opt = { value: string; label: string };
+type Res = { success: true; message: string } | { success: false; error: string; fieldErrors?: Record<string, string> };
 
-  const handleTopUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!account) return;
-    const amt = parseFloat(topUpAmount);
-    if (isNaN(amt) || amt <= 0) return;
+const fmt = (n: number) => n.toLocaleString("en-KE", { maximumFractionDigits: 2 });
+const today = () => new Date().toISOString().slice(0, 10);
+const input = "w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-500";
+const CATEGORIES = ["Office Supplies", "Transport", "Meals & Refreshments", "Repairs & Maintenance", "Cleaning", "Postage & Courier", "Other"];
 
-    startTransition(async () => {
-      await topUpFloat(account.id, amt);
-      setShowTopUp(false);
-      setTopUpAmount("");
+function F({ id, title, errors, children }: { id: string; title: string; errors: Record<string, string>; children: React.ReactNode }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">{title}</label>
+      {children}
+      {errors[id] && <p className="text-xs font-semibold text-rose-600 mt-1" data-error={id}>{errors[id]}</p>}
+    </div>
+  );
+}
+
+function Modal({ title, onClose, formError, children }: { title: string; onClose: () => void; formError: string; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+      <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
+        <div className="flex justify-between items-center mb-5"><h3 className="text-lg font-black text-slate-800">{title}</h3><button onClick={onClose} aria-label="Close"><X className="w-5 h-5 text-slate-400" /></button></div>
+        {children}
+        {formError && <p className="text-sm font-bold text-rose-600 mt-3" data-form-error>{formError}</p>}
+      </div>
+    </div>
+  );
+}
+
+export function PettyCashClient({ accounts, transactions, expenseAccounts, sources, ledgerBalance }: { accounts: Box[]; transactions: Txn[]; expenseAccounts: { id: string; label: string }[]; sources: Opt[]; ledgerBalance: number }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [boxId, setBoxId] = useState(accounts.find((a) => a.isActive)?.id ?? accounts[0]?.id ?? "");
+  const [modal, setModal] = useState<null | "new" | "topup" | "expense" | "edit">(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [nb, setNb] = useState({ name: "", openingFloat: "", source: "CASH", date: today() });
+  const [tu, setTu] = useState({ amount: "", source: "CASH", date: today(), description: "" });
+  const [ex, setEx] = useState({ amount: "", description: "", category: CATEGORIES[0], requestedBy: "", date: today(), expenseAccountId: "" });
+  const [ed, setEd] = useState({ name: "", isActive: true });
+
+  const box = accounts.find((a) => a.id === boxId) ?? null;
+  const boxTx = transactions.filter((t) => t.accountId === boxId);
+  const totalBoxes = accounts.reduce((s, a) => s + a.balance, 0);
+
+  const open = (m: typeof modal) => { setErrors({}); setFormError(""); setModal(m); };
+  const run = (fn: () => Promise<Res>, after?: () => void) =>
+    start(async () => {
+      setErrors({});
+      setFormError("");
+      let res: Res;
+      try { res = await fn(); } catch { res = { success: false, error: "The server did not respond. Please try again." }; }
+      if (res.success) { setModal(null); setNotice({ ok: true, text: res.message }); after?.(); router.refresh(); }
+      else { setErrors(res.fieldErrors ?? {}); if (modal) setFormError(res.error); else setNotice({ ok: false, text: res.error }); }
     });
-  };
 
-  const handleLogExpense = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!account) return;
-    const amt = parseFloat(expenseAmount);
-    if (isNaN(amt) || amt <= 0) return;
-
-    startTransition(async () => {
-      await logExpense(account.id, amt, expenseDesc, expenseCategory, expenseReqBy);
-      setShowLogExpense(false);
-      setExpenseAmount("");
-      setExpenseDesc("");
-      setExpenseReqBy("");
-    });
-  };
-
-  const balance = account?.balance || 0;
-  const floatLimit = 50000;
-  const floatPercentage = Math.min((balance / floatLimit) * 100, 100);
-  const spentPercentage = Math.min((spentThisMonth / floatLimit) * 100, 100);
 
   return (
     <div className="space-y-6">
-      
-      {/* Header & Primary Actions */}
-      <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+      <div className="flex flex-col md:flex-row justify-between md:items-center gap-4">
         <div>
-          <h2 className="text-xl font-black text-slate-800">Petty Cash Management</h2>
-          <p className="text-sm font-medium text-slate-500 mt-1">Manage small expenditures, float balances, and top-ups.</p>
+          <h2 className="text-xl font-black text-slate-800">Petty Cash</h2>
+          <p className="text-sm font-medium text-slate-500 mt-1">Every top-up and expense is posted to the ledger (Petty Cash 1005).</p>
         </div>
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          <button 
-            onClick={() => setShowTopUp(true)}
-            disabled={!account || isPending}
-            className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-sm font-bold shadow-sm transition-all disabled:opacity-50">
-             <Wallet className="w-4 h-4 text-primary-900" /> Top Up Float
-          </button>
-          <button 
-            onClick={() => setShowLogExpense(true)}
-            disabled={!account || isPending}
-            className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 hover:bg-primary-800 text-white rounded-xl text-sm font-bold shadow-md shadow-primary-900/20 transition-all disabled:opacity-50">
-             <Plus className="w-4 h-4" /> Log Expense
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {accounts.length > 0 && (
+            <select aria-label="Petty cash box" value={boxId} onChange={(e) => setBoxId(e.target.value)} className="px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold">
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}{a.isActive ? "" : " (closed)"}</option>)}
+            </select>
+          )}
+          <button onClick={() => open("new")} className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold"><Plus className="w-4 h-4" /> New Box</button>
+          <button onClick={() => open("topup")} disabled={!box?.isActive} className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold disabled:opacity-50"><Wallet className="w-4 h-4" /> Top Up Float</button>
+          <button onClick={() => open("expense")} disabled={!box?.isActive} className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 text-white rounded-xl text-sm font-bold disabled:opacity-50"><FileText className="w-4 h-4" /> Log Expense</button>
         </div>
       </div>
 
-      {/* Summary Metrics */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-         {/* Main Float Card */}
-         <div className="bg-gradient-to-br from-primary-900 to-primary-800 p-6 rounded-3xl border border-primary-700 shadow-lg shadow-primary-900/20 relative overflow-hidden">
-            <div className="absolute -right-6 -top-6 text-white/10">
-               <Coins className="w-32 h-32" />
-            </div>
-            <div className="relative z-10">
-               <p className="text-primary-200 text-xs font-bold uppercase tracking-wider mb-2">Available Float Balance</p>
-               <p className="text-4xl font-black text-white tracking-tight">KSh {balance.toLocaleString()}</p>
-               
-               <div className="mt-6 pt-5 border-t border-primary-700/50 flex justify-between items-center">
-                  <div>
-                     <p className="text-primary-300 text-[10px] font-bold uppercase tracking-wider">Total Float Limit</p>
-                     <p className="text-white text-sm font-bold">KSh {floatLimit.toLocaleString()}</p>
-                  </div>
-                  <div className="text-right">
-                     <p className="text-primary-300 text-[10px] font-bold uppercase tracking-wider">Status</p>
-                     <p className="text-white text-sm font-bold">{account?.isActive ? "Active" : "Inactive"}</p>
-                  </div>
-               </div>
-            </div>
-         </div>
-
-         {/* Spent Summary Card */}
-         <div className="bg-white/80 backdrop-blur-lg p-6 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div>
-               <div className="w-10 h-10 bg-rose-50 text-rose-600 rounded-xl flex items-center justify-center mb-4">
-                  <FileText className="w-5 h-5" />
-               </div>
-               <p className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Spent This Month</p>
-               <p className="text-3xl font-black text-slate-800 tracking-tight">KSh {spentThisMonth.toLocaleString()}</p>
-            </div>
-            <div className="w-full bg-slate-100 rounded-full h-2 mt-4">
-               <div className="bg-rose-500 h-2 rounded-full" style={{ width: `${spentPercentage}%` }}></div>
-            </div>
-            <p className="text-xs font-medium text-slate-500 mt-2 text-right">{Math.round(spentPercentage)}% of float limit used</p>
-         </div>
-
-         {/* Pending Approvals Card (Mocked as real transactions for now) */}
-         <div className="bg-white/80 backdrop-blur-lg p-6 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col justify-between hover:border-emerald-200 transition-colors cursor-pointer group">
-            <div>
-               <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                  <CheckCircle2 className="w-5 h-5" />
-               </div>
-               <p className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Total Transactions</p>
-               <p className="text-3xl font-black text-slate-800 tracking-tight">{transactions.length} <span className="text-sm font-medium text-slate-500">records</span></p>
-            </div>
-            <p className="text-sm font-bold text-emerald-600 mt-4">View history &rarr;</p>
-         </div>
-      </div>
-
-      {/* Transactions Table */}
-      <div className="bg-white/80 backdrop-blur-lg rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
-         <div className="p-5 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row justify-between items-center gap-4">
-            <h3 className="font-bold text-slate-800">Petty Cash Log</h3>
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-               <div className="relative flex-1 sm:w-64">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input type="text" placeholder="Search expenses..." className="w-full pl-9 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-900 shadow-sm" />
-               </div>
-               <button className="p-2 text-slate-500 bg-white border border-slate-200 rounded-xl shadow-sm hover:bg-slate-50 transition-colors">
-                  <Filter className="w-4 h-4" />
-               </button>
-            </div>
-         </div>
-         <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-               <thead>
-                  <tr className="bg-slate-50/80">
-                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Date & Ref</th>
-                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Description</th>
-                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Type</th>
-                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">Amount</th>
-                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider text-center">Status</th>
-                  </tr>
-               </thead>
-               <tbody className="divide-y divide-slate-100">
-                  {transactions.map((tx) => (
-                     <tr key={tx.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="px-6 py-4">
-                           <p className="text-sm font-bold text-slate-800">{format(new Date(tx.date), "dd MMM yyyy, HH:mm")}</p>
-                           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">{tx.id.slice(0, 8)}</p>
-                        </td>
-                        <td className="px-6 py-4">
-                           <p className="text-sm font-bold text-slate-700">{tx.description}</p>
-                        </td>
-                        <td className="px-6 py-4">
-                           <span className={`inline-flex items-center px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${
-                              tx.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
-                           }`}>
-                              {tx.type === 'IN' ? 'Top Up' : 'Expense'}
-                           </span>
-                        </td>
-                        <td className="px-6 py-4 text-right">
-                           <p className="text-sm font-black text-slate-800">KSh {tx.amount.toLocaleString()}</p>
-                        </td>
-                        <td className="px-6 py-4 text-center">
-                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700">
-                              <CheckCircle2 className="w-3 h-3" /> Approved
-                           </span>
-                        </td>
-                     </tr>
-                  ))}
-                  {transactions.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="px-6 py-8 text-center text-slate-500 text-sm font-medium">
-                        No transactions found.
-                      </td>
-                    </tr>
-                  )}
-               </tbody>
-            </table>
-         </div>
-      </div>
-
-      {/* Modals (Simple overlays) */}
-      {showTopUp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl">
-            <h3 className="text-xl font-black text-slate-800 mb-4">Top Up Float</h3>
-            <form onSubmit={handleTopUp} className="space-y-4">
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">Amount (KSh)</label>
-                <input 
-                  type="number" 
-                  required
-                  min="1"
-                  value={topUpAmount}
-                  onChange={(e) => setTopUpAmount(e.target.value)}
-                  className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900 outline-none"
-                  placeholder="e.g. 10000"
-                />
-              </div>
-              <div className="flex gap-3 justify-end mt-6">
-                <button type="button" onClick={() => setShowTopUp(false)} className="px-4 py-2 text-slate-600 font-bold hover:bg-slate-50 rounded-xl">
-                  Cancel
-                </button>
-                <button type="submit" disabled={isPending} className="px-4 py-2 bg-primary-900 text-white font-bold rounded-xl hover:bg-primary-800 disabled:opacity-50">
-                  {isPending ? "Processing..." : "Confirm Top Up"}
-                </button>
-              </div>
-            </form>
-          </div>
+      {notice && (
+        <div role="status" data-notice={notice.ok ? "ok" : "error"} className={`flex justify-between items-center px-4 py-3 rounded-xl text-sm font-bold ${notice.ok ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"}`}>
+          <span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label="Dismiss"><X className="w-4 h-4" /></button>
         </div>
       )}
 
-      {showLogExpense && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl">
-            <h3 className="text-xl font-black text-slate-800 mb-4">Log Expense</h3>
-            <form onSubmit={handleLogExpense} className="space-y-4">
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">Category</label>
-                <select 
-                  value={expenseCategory}
-                  onChange={(e) => setExpenseCategory(e.target.value)}
-                  className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900 outline-none"
-                >
-                  <option>Office Supplies</option>
-                  <option>Repairs</option>
-                  <option>Groceries</option>
-                  <option>Hospitality</option>
-                  <option>Events</option>
-                  <option>Other</option>
-                </select>
+      {accounts.length === 0 ? (
+        <div className="py-12 text-center text-slate-500"><Coins className="w-10 h-10 mx-auto mb-3 text-slate-300" />No petty cash boxes yet. Create one with &quot;New Box&quot;.</div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-primary-900 text-white p-6 rounded-3xl">
+              <div className="flex justify-between"><p className="text-xs font-bold uppercase text-primary-200">{box?.name} balance</p>
+                {box && <button aria-label="Edit box" onClick={() => { setEd({ name: box.name, isActive: box.isActive }); open("edit"); }}><Pencil className="w-4 h-4 text-primary-200" /></button>}
               </div>
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">Description</label>
-                <input 
-                  type="text" 
-                  required
-                  value={expenseDesc}
-                  onChange={(e) => setExpenseDesc(e.target.value)}
-                  className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900 outline-none"
-                  placeholder="e.g. Milk and sugar"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">Requested By</label>
-                <input 
-                  type="text" 
-                  required
-                  value={expenseReqBy}
-                  onChange={(e) => setExpenseReqBy(e.target.value)}
-                  className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900 outline-none"
-                  placeholder="e.g. Mary (Admin)"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">Amount (KSh)</label>
-                <input 
-                  type="number" 
-                  required
-                  min="1"
-                  value={expenseAmount}
-                  onChange={(e) => setExpenseAmount(e.target.value)}
-                  className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900 outline-none"
-                  placeholder="e.g. 500"
-                />
-              </div>
-              <div className="flex gap-3 justify-end mt-6">
-                <button type="button" onClick={() => setShowLogExpense(false)} className="px-4 py-2 text-slate-600 font-bold hover:bg-slate-50 rounded-xl">
-                  Cancel
-                </button>
-                <button type="submit" disabled={isPending} className="px-4 py-2 bg-primary-900 text-white font-bold rounded-xl hover:bg-primary-800 disabled:opacity-50">
-                  {isPending ? "Saving..." : "Save Expense"}
-                </button>
-              </div>
-            </form>
+              <p className="text-3xl font-black mt-1" data-box-balance>KSh {fmt(box?.balance ?? 0)}</p>
+            </div>
+            <div className="bg-white border border-slate-200 p-6 rounded-3xl">
+              <p className="text-xs font-bold uppercase text-slate-500">Spent this month ({box?.name})</p>
+              <p className="text-3xl font-black text-slate-800 mt-1">KSh {fmt(box?.spentThisMonth ?? 0)}</p>
+            </div>
+            <div className="bg-white border border-slate-200 p-6 rounded-3xl">
+              <p className="text-xs font-bold uppercase text-slate-500">Ledger 1005 vs all boxes</p>
+              <p className="text-xl font-black text-slate-800 mt-1">KSh {fmt(ledgerBalance)} / KSh {fmt(totalBoxes)}</p>
+              <p className={`text-xs font-bold mt-1 ${Math.abs(ledgerBalance - totalBoxes) < 0.01 ? "text-emerald-600" : "text-amber-700"}`}>{Math.abs(ledgerBalance - totalBoxes) < 0.01 ? "In agreement" : "Ledger and boxes differ (manual journals on 1005?)"}</p>
+            </div>
           </div>
-        </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50"><tr>{["Date", "Description", "Amount", "By", ""].map((h) => <th key={h} className="px-4 py-3 text-xs font-bold text-slate-500 uppercase">{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {boxTx.map((t) => (
+                  <tr key={t.id} data-ptx={t.description}>
+                    <td className="px-4 py-3 whitespace-nowrap">{new Date(t.date).toLocaleDateString("en-KE")}</td>
+                    <td className="px-4 py-3 font-semibold text-slate-800">{t.description}</td>
+                    <td className={`px-4 py-3 font-black ${t.type === "IN" ? "text-emerald-600" : "text-slate-800"}`}>{t.type === "IN" ? "+" : "-"}{fmt(t.amount)}</td>
+                    <td className="px-4 py-3 text-xs text-slate-500">{t.by ?? "-"}</td>
+                    <td className="px-4 py-3 text-right"><button aria-label="Void transaction" disabled={pending} onClick={() => { const r = prompt("Reason for voiding (the journal will be reversed):"); if (r) run(() => voidPettyCashTransaction(t.id, r)); }} className="p-1.5 text-slate-400 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button></td>
+                  </tr>
+                ))}
+                {boxTx.length === 0 && <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-500">No transactions in this box yet.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {modal === "new" && (
+        <Modal title="New Petty Cash Box" onClose={() => setModal(null)} formError={formError}>
+          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); run(() => createPettyCashAccount({ name: nb.name, openingFloat: nb.openingFloat ? Number(nb.openingFloat) : undefined, source: nb.source, date: nb.date }), () => setNb({ name: "", openingFloat: "", source: "CASH", date: today() })); }}>
+            <F id="name" title="Name" errors={errors}><input id="name" className={input} value={nb.name} onChange={(e) => setNb({ ...nb, name: e.target.value })} placeholder="e.g. Main Office Petty Cash" /></F>
+            <F id="openingFloat" title="Opening float (optional)" errors={errors}><input id="openingFloat" type="number" min="0" step="0.01" className={input} value={nb.openingFloat} onChange={(e) => setNb({ ...nb, openingFloat: e.target.value })} /></F>
+            <F id="source" title="Funded from" errors={errors}><select id="source" className={input} value={nb.source} onChange={(e) => setNb({ ...nb, source: e.target.value })}>{sources.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></F>
+            <button type="submit" disabled={pending} className="w-full py-3 bg-primary-900 text-white rounded-xl font-bold disabled:opacity-60">{pending ? "Saving..." : "Create Box"}</button>
+          </form>
+        </Modal>
+      )}
+
+      {modal === "topup" && box && (
+        <Modal title={`Top Up ${box.name}`} onClose={() => setModal(null)} formError={formError}>
+          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); run(() => topUpFloat({ accountId: box.id, amount: Number(tu.amount), source: tu.source, date: tu.date, description: tu.description }), () => setTu({ ...tu, amount: "", description: "" })); }}>
+            <F id="amount" title="Amount" errors={errors}><input id="amount" type="number" min="0.01" step="0.01" className={input} value={tu.amount} onChange={(e) => setTu({ ...tu, amount: e.target.value })} /></F>
+            <F id="source" title="Funded from" errors={errors}><select id="source" className={input} value={tu.source} onChange={(e) => setTu({ ...tu, source: e.target.value })}>{sources.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></F>
+            <F id="date" title="Date" errors={errors}><input id="date" type="date" className={input} value={tu.date} onChange={(e) => setTu({ ...tu, date: e.target.value })} /></F>
+            <F id="description" title="Note (optional)" errors={errors}><input id="description" className={input} value={tu.description} onChange={(e) => setTu({ ...tu, description: e.target.value })} /></F>
+            <button type="submit" disabled={pending} className="w-full py-3 bg-primary-900 text-white rounded-xl font-bold disabled:opacity-60">{pending ? "Saving..." : "Top Up & Post"}</button>
+          </form>
+        </Modal>
+      )}
+
+      {modal === "expense" && box && (
+        <Modal title={`Log Expense from ${box.name}`} onClose={() => setModal(null)} formError={formError}>
+          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); run(() => logExpense({ accountId: box.id, amount: Number(ex.amount), description: ex.description, category: ex.category, requestedBy: ex.requestedBy, date: ex.date, expenseAccountId: ex.expenseAccountId || undefined }), () => setEx({ ...ex, amount: "", description: "", requestedBy: "" })); }}>
+            <p className="text-xs font-bold text-slate-500">Available: KSh {fmt(box.balance)}</p>
+            <F id="amount" title="Amount" errors={errors}><input id="amount" type="number" min="0.01" step="0.01" className={input} value={ex.amount} onChange={(e) => setEx({ ...ex, amount: e.target.value })} /></F>
+            <F id="description" title="Description" errors={errors}><input id="description" className={input} value={ex.description} onChange={(e) => setEx({ ...ex, description: e.target.value })} /></F>
+            <div className="grid grid-cols-2 gap-3">
+              <F id="category" title="Category" errors={errors}><select id="category" className={input} value={ex.category} onChange={(e) => setEx({ ...ex, category: e.target.value })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></F>
+              <F id="date" title="Date" errors={errors}><input id="date" type="date" className={input} value={ex.date} onChange={(e) => setEx({ ...ex, date: e.target.value })} /></F>
+            </div>
+            <F id="requestedBy" title="Requested by" errors={errors}><input id="requestedBy" className={input} value={ex.requestedBy} onChange={(e) => setEx({ ...ex, requestedBy: e.target.value })} /></F>
+            <F id="expenseAccountId" title="Expense account" errors={errors}>
+              <select id="expenseAccountId" className={input} value={ex.expenseAccountId} onChange={(e) => setEx({ ...ex, expenseAccountId: e.target.value })}>
+                <option value="">5000 General Expenses (default)</option>
+                {expenseAccounts.filter((a) => !a.label.startsWith("5000 ")).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              </select>
+            </F>
+            <button type="submit" disabled={pending} className="w-full py-3 bg-primary-900 text-white rounded-xl font-bold disabled:opacity-60">{pending ? "Saving..." : "Record & Post"}</button>
+          </form>
+        </Modal>
+      )}
+
+      {modal === "edit" && box && (
+        <Modal title="Edit Petty Cash Box" onClose={() => setModal(null)} formError={formError}>
+          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); run(() => updatePettyCashAccount(box.id, ed)); }}>
+            <F id="name" title="Name" errors={errors}><input id="name" className={input} value={ed.name} onChange={(e) => setEd({ ...ed, name: e.target.value })} /></F>
+            <label className="flex items-center gap-2 text-sm font-bold text-slate-600"><input type="checkbox" checked={ed.isActive} onChange={(e) => setEd({ ...ed, isActive: e.target.checked })} /> Open (uncheck to close the box)</label>
+            <button type="submit" disabled={pending} className="w-full py-3 bg-primary-900 text-white rounded-xl font-bold disabled:opacity-60">{pending ? "Saving..." : "Save"}</button>
+          </form>
+        </Modal>
       )}
     </div>
   );

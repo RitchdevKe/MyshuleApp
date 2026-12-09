@@ -1,16 +1,9 @@
 import PositionsClient from "./PositionsClient";
-import { getLeadershipPositions, getStudentsForDropdown, getStaffForDropdown } from "../actions";
+import { getPositionsPageData } from "../actions";
+
+export const dynamic = "force-dynamic";
 
 export default async function PositionsPage() {
-  const positions = await getLeadershipPositions();
-  const students = await getStudentsForDropdown();
-  const staff = await getStaffForDropdown();
-
-  return (
-    <PositionsClient 
-      initialPositions={positions as any} 
-      students={students as any} 
-      staff={staff as any} 
-    />
-  );
+  const data = await getPositionsPageData();
+  return <PositionsClient {...data} />;
 }

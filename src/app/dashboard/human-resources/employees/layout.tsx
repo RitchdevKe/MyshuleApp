@@ -4,15 +4,15 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Users, Network, FileSignature, Files, Plus } from "lucide-react";
-import { getEmployeeLayoutStats } from "@/app/actions/hr";
+import { getEmployeeLayoutStats } from "@/app/actions/hr/employees";
 
 export default function EmployeesLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
-    { label: "Total Employees", value: "...", sub: "Active roster", color: "from-primary-800 to-primary-900" },
+    { label: "Total Employees", value: "...", sub: "Active + on leave", color: "from-primary-800 to-primary-900" },
     { label: "New Hires", value: "...", sub: "This month", color: "from-emerald-600 to-teal-700" },
-    { label: "Contract Renewals", value: "...", sub: "Upcoming", color: "from-amber-500 to-orange-600" },
+    { label: "Contract Renewals", value: "...", sub: "Ending in 60 days", color: "from-amber-500 to-orange-600" },
     { label: "Open Positions", value: "...", sub: "Actively hiring", color: "from-indigo-600 to-violet-700" },
   ]);
 
@@ -21,9 +21,9 @@ export default function EmployeesLayout({ children }: { children: React.ReactNod
       try {
         const data = await getEmployeeLayoutStats();
         setStats([
-          { label: "Total Employees", value: data.totalEmployees.toString(), sub: "Active roster", color: "from-primary-800 to-primary-900" },
+          { label: "Total Employees", value: data.totalEmployees.toString(), sub: "Active + on leave", color: "from-primary-800 to-primary-900" },
           { label: "New Hires", value: data.newHires.toString(), sub: "This month", color: "from-emerald-600 to-teal-700" },
-          { label: "Contract Renewals", value: data.contractRenewals.toString(), sub: "Upcoming", color: "from-amber-500 to-orange-600" },
+          { label: "Contract Renewals", value: data.contractRenewals.toString(), sub: "Ending in 60 days", color: "from-amber-500 to-orange-600" },
           { label: "Open Positions", value: data.openPositions.toString(), sub: "Actively hiring", color: "from-indigo-600 to-violet-700" },
         ]);
       } catch (err) {

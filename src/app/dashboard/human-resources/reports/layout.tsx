@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Users, UserMinus, BarChart3, Download } from "lucide-react";
+import { Users, UserMinus, BarChart3 } from "lucide-react";
 
 export default function ReportsLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -23,19 +23,10 @@ export default function ReportsLayout({ children }: { children: React.ReactNode 
             <h1 className="text-3xl font-black tracking-tight text-white">HR Reports</h1>
             <p className="text-sm font-medium mt-1 text-primary-100">Analytics on headcount, retention, and payroll statistics.</p>
           </div>
-          <div className="flex gap-3">
-            <button 
-              onClick={() => window.print()}
-              className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white rounded-xl font-bold text-sm transition-all shadow-sm"
-            >
-              <Download className="w-4 h-4" />
-              Export Full Report
-            </button>
-          </div>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex space-x-2 mt-6 overflow-x-auto hide-scrollbar">
+        <div className="flex space-x-2 mt-6 overflow-x-auto hide-scrollbar print:hidden">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = pathname.startsWith(tab.href);

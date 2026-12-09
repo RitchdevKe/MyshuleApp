@@ -1,11 +1,12 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { AttendanceStatus } from "@prisma/client";
+import { AttendanceStatus, type Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { requireTenantId } from "@/lib/tenant";
 import { getSession } from "@/lib/auth";
 import { getFeeStatusForStudents, resolveTerm, type StudentFeeStatus } from "@/lib/feeStatus";
+import { getActor, stampCreate, stampUpdate, audit } from "@/lib/ownership";
 
 // Morning roll call: one register per stream per school day, with each student's fee
 // position shown next to their name so the class teacher can follow up.
@@ -133,13 +134,15 @@ export async function saveRollCall(data: {
   records: { studentId: string; status: AttendanceStatus; remarks?: string }[];
 }) {
   try {
-    const tenantId = await requireTenantId();
+    const actor = await getActor();
+    const tenantId = actor.tenantId;
     if (!isIsoDate(data.date)) return { success: false, error: "Pick a valid date." };
     if (data.date > todayInKenya()) return { success: false, error: "You can't take a roll call for a future date." };
-    if (!data.records.length) return { success: false, error: "There are no students in this stream." };
+    if (!Array.isArray(data.records) || !data.records.length) return { success: false, error: "There are no students in this stream." };
     if (data.records.some(r => !STATUSES.includes(r.status))) return { success: false, error: "Every student needs a valid status." };
+    if (new Set(data.records.map(r => r.studentId)).size !== data.records.length) return { success: false, error: "A student appears twice. Reload and try again." };
 
-    const stream = await prisma.stream.findFirst({ where: { id: data.streamId, tenantId }, select: { id: true } });
+    const stream = await prisma.stream.findFirst({ where: { id: data.streamId, tenantId }, select: { id: true, name: true, class: { select: { name: true } } } });
     if (!stream) return { success: false, error: "Stream not found." };
 
     const date = toDate(data.date);
@@ -160,26 +163,53 @@ export async function saveRollCall(data: {
     const records = data.records.filter(r => allowed.has(r.studentId));
     if (records.length !== data.records.length) return { success: false, error: "Some students are not in this stream. Reload and try again." };
 
-    await prisma.$transaction(async tx => {
-      const register = await tx.attendanceRegister.upsert({
+    // One register per stream per day (@@unique streamId+date): re-saving updates it in place,
+    // keeping each record's original createdById.
+    const result = await prisma.$transaction(async tx => {
+      const existing = await tx.attendanceRegister.findUnique({
         where: { streamId_date: { streamId: stream.id, date } },
-        update: {},
-        create: { tenantId, academicTermId: term.id, streamId: stream.id, date, recordedById: recorder.id },
+        select: { id: true, tenantId: true, records: { select: { id: true, studentId: true, status: true, remarks: true } } },
       });
-      await tx.attendanceRecord.deleteMany({ where: { registerId: register.id } });
-      await tx.attendanceRecord.createMany({
-        data: records.map(r => ({
-          registerId: register.id,
-          studentId: r.studentId,
-          status: r.status,
-          remarks: String(r.remarks || "").trim().slice(0, 300) || null,
-        })),
-      });
+      if (existing && existing.tenantId !== tenantId) throw new Error("register belongs to another school");
+      const register = existing
+        ? await tx.attendanceRegister.update({ where: { id: existing.id }, data: { ...stampUpdate(actor) }, select: { id: true } })
+        : await tx.attendanceRegister.create({
+            data: { tenantId, academicTermId: term.id, streamId: stream.id, date, recordedById: recorder.id, ...stampCreate(actor) },
+            select: { id: true },
+          });
+
+      const before = new Map((existing?.records || []).map(r => [r.studentId, r]));
+      const fresh: Prisma.AttendanceRecordCreateManyInput[] = [];
+      let changed = 0;
+      for (const r of records) {
+        const remarks = String(r.remarks || "").trim().slice(0, 300) || null;
+        const old = before.get(r.studentId);
+        before.delete(r.studentId);
+        if (!old) {
+          fresh.push({ registerId: register.id, studentId: r.studentId, status: r.status, remarks, ...stampCreate(actor) });
+        } else if (old.status !== r.status || (old.remarks || null) !== remarks) {
+          await tx.attendanceRecord.update({ where: { id: old.id }, data: { status: r.status, remarks, ...stampUpdate(actor) } });
+          changed++;
+        }
+      }
+      if (fresh.length) await tx.attendanceRecord.createMany({ data: fresh });
+      // Students no longer on this stream's list drop off the register.
+      const removed = [...before.values()].map(r => r.id);
+      if (removed.length) await tx.attendanceRecord.deleteMany({ where: { registerId: register.id, id: { in: removed } } });
+      return { id: register.id, created: !existing, changed: changed + fresh.length, removed: removed.length };
     }, { maxWait: 15000, timeout: 30000 });
 
-    revalidatePath("/dashboard/student-life/attendance");
-    const absent = records.filter(r => r.status === "ABSENT").length;
-    return { success: true, message: `Roll call saved: ${records.length - absent} in school, ${absent} absent.` };
+    const count = (s: AttendanceStatus) => records.filter(r => r.status === s).length;
+    const absent = count("ABSENT");
+    await audit(actor, result.created ? "CREATE" : "UPDATE", "AttendanceRegister", result.id, {
+      stream: `${stream.class.name} ${stream.name}`.trim(), date: data.date,
+      present: count("PRESENT"), late: count("LATE"), absent, excused: count("EXCUSED"),
+      changedRecords: result.changed, removedRecords: result.removed,
+    });
+
+    revalidatePath("/dashboard/student-life/attendance", "layout");
+    const excused = count("EXCUSED");
+    return { success: true, message: `Roll call ${result.created ? "saved" : "updated"}: ${records.length - absent - excused} in school, ${absent} absent${excused ? `, ${excused} excused` : ""}.` };
   } catch (error) {
     console.error("saveRollCall error:", error);
     return { success: false, error: "Failed to save the roll call." };
@@ -224,11 +254,11 @@ async function academicsFor(tenantId: string, byStream: Map<string, string[]>) {
 }
 
 /** Share of roll calls this term where the student was in school (present or late). */
-async function attendanceFor(termId: string | null, ids: string[]) {
+async function attendanceFor(tenantId: string, termId: string | null, ids: string[]) {
   const out = new Map<string, { inSchool: number; total: number }>();
   if (!termId || !ids.length) return out;
   const records = await prisma.attendanceRecord.findMany({
-    where: { studentId: { in: ids }, register: { academicTermId: termId } },
+    where: { studentId: { in: ids }, register: { tenantId, academicTermId: termId } },
     select: { studentId: true, status: true },
   });
   for (const r of records) {
@@ -261,7 +291,7 @@ export async function getClassBalances(streamId?: string) {
     const [fees, academics, attendance] = await Promise.all([
       getFeeStatusForStudents(tenantId, allIds, term?.id || null),
       academicsFor(tenantId, byStream),
-      attendanceFor(term?.id || null, allIds),
+      attendanceFor(tenantId, term?.id || null, allIds),
     ]);
 
     type Row = { streamId: string; label: string; classTeacher: string; mine: boolean; students: number; billed: number; paid: number; balance: number; cleared: number; owing: number; byType: Record<string, number>; meanScore: number | null; resultsTerm: string; attendancePct: number | null; att: { inSchool: number; total: number } };

@@ -4,34 +4,42 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Coins, LayoutList, FileMinus, FileText, Play } from "lucide-react";
-import { getPayrollLayoutStats } from "@/app/actions/hr";
+import { getPayrollLayoutStats } from "@/app/actions/hr/payroll";
 
 export default function PayrollLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
-    { label: "Last Payroll Run", value: "...", sub: "Total Amount", color: "from-primary-800 to-primary-900" },
-    { label: "Employees Paid", value: "...", sub: "Last cycle", color: "from-emerald-600 to-teal-700" },
-    { label: "Salary Structures", value: "...", sub: "Active", color: "from-amber-500 to-orange-600" },
-    { label: "Pending Payslips", value: "...", sub: "To be generated", color: "from-indigo-600 to-violet-700" },
+    { label: "Last Payroll Run", value: "...", sub: "Gross pay", color: "from-primary-800 to-primary-900" },
+    { label: "Employees Paid", value: "...", sub: "Last paid run", color: "from-emerald-600 to-teal-700" },
+    { label: "Salary Structures", value: "...", sub: "Defined", color: "from-amber-500 to-orange-600" },
+    { label: "Draft Runs", value: "...", sub: "Awaiting approval", color: "from-indigo-600 to-violet-700" },
   ]);
 
   useEffect(() => {
+    let alive = true;
     async function loadStats() {
       try {
         const data = await getPayrollLayoutStats();
+        if (!alive) return;
         setStats([
-          { label: "Last Payroll Run", value: "$" + data.lastRunTotal.toLocaleString(), sub: "Total Amount", color: "from-primary-800 to-primary-900" },
-          { label: "Employees Paid", value: data.employeesPaid.toString(), sub: "Last cycle", color: "from-emerald-600 to-teal-700" },
-          { label: "Salary Structures", value: data.activeStructures.toString(), sub: "Active", color: "from-amber-500 to-orange-600" },
-          { label: "Pending Payslips", value: data.pendingPayslips.toString(), sub: "To be generated", color: "from-indigo-600 to-violet-700" },
+          { label: "Last Payroll Run", value: "KES " + Math.round(data.lastRunTotal).toLocaleString(), sub: data.lastRunLabel, color: "from-primary-800 to-primary-900" },
+          { label: "Employees Paid", value: data.employeesPaid.toString(), sub: data.employeesPaidLabel, color: "from-emerald-600 to-teal-700" },
+          { label: "Salary Structures", value: data.activeStructures.toString(), sub: data.unassignedStaff ? `${data.unassignedStaff} active staff unassigned` : "All active staff assigned", color: "from-amber-500 to-orange-600" },
+          { label: "Draft Runs", value: data.draftRuns.toString(), sub: "Awaiting approval", color: "from-indigo-600 to-violet-700" },
         ]);
       } catch (err) {
         console.error(err);
       }
     }
     loadStats();
-  }, []);
+    // Pages fire "payroll:changed" after a save so the header numbers stay current.
+    window.addEventListener("payroll:changed", loadStats);
+    return () => {
+      alive = false;
+      window.removeEventListener("payroll:changed", loadStats);
+    };
+  }, [pathname]);
 
   const tabs = [
     { name: "Payroll Runs", icon: Coins, href: "/dashboard/human-resources/payroll/runs" },
@@ -50,10 +58,10 @@ export default function PayrollLayout({ children }: { children: React.ReactNode 
             <p className="text-sm font-medium mt-1 text-primary-100">Manage salary structures, process payroll runs, and generate payslips.</p>
           </div>
           <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-4 py-2.5 bg-secondary-500 hover:bg-secondary-600 text-white rounded-xl font-bold text-sm transition-all shadow-sm">
+            <Link href="/dashboard/human-resources/payroll/runs?new=1" className="flex items-center gap-2 px-4 py-2.5 bg-secondary-500 hover:bg-secondary-600 text-white rounded-xl font-bold text-sm transition-all shadow-sm">
               <Play className="w-4 h-4" />
               Run Payroll
-            </button>
+            </Link>
           </div>
         </div>
 

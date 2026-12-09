@@ -1,443 +1,219 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
-import { 
-  FileMinus, Plus, ShieldAlert, Activity, CreditCard, 
-  Users, Settings, X, Trash2, Edit2, CheckCircle2 
-} from "lucide-react";
+import React, { useState } from "react";
+import { ShieldAlert, CreditCard, Plus, Edit, Trash2, X, Gift } from "lucide-react";
 import { createDeduction, updateDeduction, deleteDeduction } from "./actions";
+import { STATUTORY, computePayslip } from "../_lib/statutory";
 
-type RuleType = "Statutory" | "Custom";
+type Rule = { id: string; name: string; type: string; amount: number | null; percentage: number | null };
 
-type Deduction = {
-  id: string;
-  name: string;
-  type: string;
-  amount: number | null;
-  percentage: number | null;
-};
+const input =
+  "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500";
+const pct = (n: number) => `${+(n * 100).toFixed(2)}%`;
 
-type Advance = {
-  id: string;
-  employeeName: string;
-  amount: number;
-  installments: number;
-  installmentsPaid: number;
-  status: "Recovering" | "Cleared";
-};
+const STATUTORY_CARDS = [
+  { name: "PAYE (KRA)", rate: `Bands 10% - 35%`, note: `On pay after NSSF, SHA and Housing Levy, less personal relief KES ${STATUTORY.personalRelief.toLocaleString()}` },
+  { name: "NSSF (Tier I + II)", rate: pct(STATUTORY.nssfRate), note: `Of pay up to KES ${STATUTORY.nssfUpperLimit.toLocaleString()} (max KES ${(STATUTORY.nssfUpperLimit * STATUTORY.nssfRate).toLocaleString()}); employer matches` },
+  { name: "SHA", rate: pct(STATUTORY.shaRate), note: `Of gross pay, minimum KES ${STATUTORY.shaMinimum}` },
+  { name: "Housing Levy", rate: pct(STATUTORY.housingLevyRate), note: "Of gross pay; employer adds the same" },
+];
 
-const IconMap: Record<string, React.ElementType> = {
-  ShieldAlert,
-  Activity,
-  FileMinus,
-  CreditCard,
-};
+export default function DeductionsClient({ initialDeductions }: { initialDeductions: Rule[] }) {
+  const [rules, setRules] = useState<Rule[]>(initialDeductions);
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Rule | null>(null);
+  const [form, setForm] = useState({ name: "", type: "Deduction", basis: "amount", value: "" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sampleBasic, setSampleBasic] = useState("50000");
 
-export default function DeductionsClient({ initialDeductions }: { initialDeductions: Deduction[] }) {
-  const [isPending, startTransition] = useTransition();
+  const allowances = rules.filter((r) => r.type === "Allowance");
+  const deductions = rules.filter((r) => r.type !== "Allowance");
+  const sample = computePayslip(Number(sampleBasic) || 0, rules);
 
-  const [advances, setAdvances] = useState<Advance[]>([
-    { id: "ADV-001", employeeName: "Michael Ochieng", amount: 500, installments: 5, installmentsPaid: 2, status: "Recovering" },
-    { id: "ADV-002", employeeName: "David Kim", amount: 1200, installments: 12, installmentsPaid: 12, status: "Cleared" },
-  ]);
-
-  // Modals state
-  const [isRuleModalOpen, setIsRuleModalOpen] = useState(false);
-  const [editingRule, setEditingRule] = useState<Deduction | null>(null);
-
-  const [isAdvanceModalOpen, setIsAdvanceModalOpen] = useState(false);
-  const [editingAdvance, setEditingAdvance] = useState<Advance | null>(null);
-
-  // Form states
-  const [ruleForm, setRuleForm] = useState<Partial<Deduction>>({});
-  const [advanceForm, setAdvanceForm] = useState<Partial<Advance>>({});
-
-  // Stats
-  const activeRulesCount = initialDeductions.length;
-  const statutoryCount = initialDeductions.filter(r => r.type === "Statutory").length;
-  const customCount = initialDeductions.filter(r => r.type === "Custom").length;
-  const totalOutstandingAdvances = advances
-    .filter(a => a.status === "Recovering")
-    .reduce((acc, a) => acc + (a.amount - (a.amount / a.installments) * a.installmentsPaid), 0);
-
-  const openRuleModal = (rule?: Deduction) => {
-    if (rule) {
-      setEditingRule(rule);
-      setRuleForm(rule);
-    } else {
-      setEditingRule(null);
-      setRuleForm({
-        type: "Custom",
-        amount: null,
-        percentage: null
-      });
-    }
-    setIsRuleModalOpen(true);
+  const openModal = (r?: Rule) => {
+    setErrors({});
+    setEditing(r ?? null);
+    setForm(
+      r
+        ? { name: r.name, type: r.type === "Allowance" ? "Allowance" : "Deduction", basis: r.percentage ? "percentage" : "amount", value: String(r.percentage ?? r.amount ?? "") }
+        : { name: "", type: "Deduction", basis: "amount", value: "" },
+    );
+    setOpen(true);
   };
 
-  const saveRule = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(async () => {
-      if (editingRule) {
-        await updateDeduction(editingRule.id, {
-          name: ruleForm.name!,
-          type: ruleForm.type!,
-          amount: ruleForm.amount || null,
-          percentage: ruleForm.percentage || null
-        });
-      } else {
-        await createDeduction({
-          name: ruleForm.name!,
-          type: ruleForm.type || "Custom",
-          amount: ruleForm.amount || null,
-          percentage: ruleForm.percentage || null
-        });
-      }
-      setIsRuleModalOpen(false);
-    });
+    const v = Number(form.value);
+    const errs: Record<string, string> = {};
+    if (!form.name.trim()) errs.name = "Name is required.";
+    if (!(v > 0)) errs.value = "Enter a value above 0.";
+    else if (form.basis === "percentage" && v > 100) errs.value = "Percentage must be 100 or less.";
+    if (rules.some((r) => r.id !== editing?.id && r.name.toLowerCase() === form.name.trim().toLowerCase())) errs.name = "A rule with this name already exists.";
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    const payload = {
+      name: form.name.trim(),
+      type: form.type,
+      amount: form.basis === "amount" ? v : null,
+      percentage: form.basis === "percentage" ? v : null,
+    };
+    setSaving(true);
+    const res = editing ? await updateDeduction(editing.id, payload) : await createDeduction(payload);
+    setSaving(false);
+    if (!res.success) {
+      if (res.field) setErrors({ [res.field === "percentage" || res.field === "amount" ? "value" : res.field]: res.error });
+      else setMessage({ ok: false, text: res.error });
+      return;
+    }
+    if (editing) setRules((p) => p.map((r) => (r.id === editing.id ? { ...r, ...payload } : r)));
+    else setRules((p) => [...p, { id: res.id!, ...payload }]);
+    setMessage({ ok: true, text: `${editing ? "Updated" : "Added"} ${payload.type.toLowerCase()} "${payload.name}". It applies to new or regenerated draft payroll runs.` });
+    setOpen(false);
   };
 
-  const handleDeleteRule = (id: string) => {
-    if(confirm("Are you sure you want to delete this rule?")) {
-      startTransition(async () => {
-        await deleteDeduction(id);
-        setIsRuleModalOpen(false);
-      });
-    }
+  const remove = async (r: Rule) => {
+    if (!window.confirm(`Delete "${r.name}"? Payslips already generated keep their amounts.`)) return;
+    setSaving(true);
+    const res = await deleteDeduction(r.id);
+    setSaving(false);
+    if (!res.success) return setMessage({ ok: false, text: res.error });
+    setRules((p) => p.filter((x) => x.id !== r.id));
+    setMessage({ ok: true, text: `Deleted "${r.name}".` });
+    setOpen(false);
   };
 
-  const openAdvanceModal = (advance?: Advance) => {
-    if (advance) {
-      setEditingAdvance(advance);
-      setAdvanceForm(advance);
-    } else {
-      setEditingAdvance(null);
-      setAdvanceForm({
-        id: `ADV-${Math.floor(Math.random() * 10000)}`,
-        status: "Recovering",
-        installmentsPaid: 0,
-      });
-    }
-    setIsAdvanceModalOpen(true);
-  };
-
-  const saveAdvance = (e: React.FormEvent) => {
-    e.preventDefault();
-    const updatedForm = { ...advanceForm };
-    if (updatedForm.installmentsPaid === updatedForm.installments) {
-        updatedForm.status = "Cleared";
-    } else {
-        updatedForm.status = "Recovering";
-    }
-
-    if (editingAdvance) {
-      setAdvances(advances.map(a => a.id === editingAdvance.id ? (updatedForm as Advance) : a));
-    } else {
-      setAdvances([...advances, updatedForm as Advance]);
-    }
-    setIsAdvanceModalOpen(false);
-  };
-  
-  const deleteAdvance = (id: string) => {
-    if(confirm("Are you sure you want to delete this advance?")) {
-      setAdvances(advances.filter(a => a.id !== id));
-      setIsAdvanceModalOpen(false);
-    }
+  const RuleCard = ({ r }: { r: Rule }) => {
+    const isAllow = r.type === "Allowance";
+    const Icon = isAllow ? Gift : CreditCard;
+    return (
+      <div className="bg-white/80 rounded-3xl border border-slate-200/80 shadow-sm p-5 flex flex-col" data-rule={r.name}>
+        <div className="flex justify-between items-start mb-3">
+          <div className={`p-2.5 rounded-xl ${isAllow ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600"}`}><Icon className="w-5 h-5" /></div>
+          <div className="flex gap-1">
+            <button aria-label={`Edit ${r.name}`} onClick={() => openModal(r)} className="p-1.5 text-slate-400 hover:text-primary-900 rounded-lg hover:bg-slate-50"><Edit className="w-4 h-4" /></button>
+            <button aria-label={`Delete ${r.name}`} onClick={() => remove(r)} disabled={saving} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-50"><Trash2 className="w-4 h-4" /></button>
+          </div>
+        </div>
+        <h4 className="font-black text-slate-800">{r.name}</h4>
+        <p className="text-xs font-bold text-slate-500 mt-1">
+          {r.percentage ? `${r.percentage}% of basic pay` : `KES ${(r.amount ?? 0).toLocaleString()} per month`}
+        </p>
+        <span className={`mt-3 self-start px-2 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg ${isAllow ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{r.type}</span>
+      </div>
+    );
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center mb-2">
+      <div className="flex justify-between items-center">
         <div>
-           <h2 className="text-xl font-black text-slate-800">Deductions & Allowances</h2>
-           <p className="text-sm font-medium text-slate-500">Manage statutory requirements and custom deduction rules.</p>
+          <h2 className="text-xl font-black text-slate-800">Deductions & Allowances</h2>
+          <p className="text-sm font-medium text-slate-500">Statutory deductions are calculated automatically. Add school-wide allowances and other deductions below; they apply to every staff member in a payroll run.</p>
         </div>
-        <button onClick={() => openRuleModal()} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
-           <Plus className="w-4 h-4" />
-           New Rule
+        <button onClick={() => openModal()} className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm shadow-sm">
+          <Plus className="w-4 h-4" /> Add Rule
         </button>
       </div>
 
-      {/* Top Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          <div className="bg-white/80 p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Active Rules</p>
-                  <p className="text-2xl font-black text-slate-800">{activeRulesCount}</p>
-              </div>
-              <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                  <CheckCircle2 className="w-5 h-5" />
-              </div>
-          </div>
-          <div className="bg-white/80 p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Statutory</p>
-                  <p className="text-2xl font-black text-slate-800">{statutoryCount}</p>
-              </div>
-              <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
-                  <ShieldAlert className="w-5 h-5" />
-              </div>
-          </div>
-          <div className="bg-white/80 p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Custom</p>
-                  <p className="text-2xl font-black text-slate-800">{customCount}</p>
-              </div>
-              <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
-                  <CreditCard className="w-5 h-5" />
-              </div>
-          </div>
-          <div className="bg-white/80 p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Outstanding Adv.</p>
-                  <p className="text-2xl font-black text-slate-800">${totalOutstandingAdvances.toFixed(2)}</p>
-              </div>
-              <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
-                  <Activity className="w-5 h-5" />
-              </div>
-          </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        {initialDeductions.map((rule) => {
-           const Icon = rule.type === 'Statutory' ? ShieldAlert : CreditCard;
-           const bg = rule.type === 'Statutory' ? 'bg-blue-50' : 'bg-amber-50';
-           const color = rule.type === 'Statutory' ? 'text-blue-600' : 'text-amber-600';
-           const rate = rule.percentage ? `${rule.percentage}%` : (rule.amount ? `$${rule.amount}` : 'Variable');
-           const active = true;
-           return (
-            <div key={rule.id} className="bg-white/80 backdrop-blur-xl border border-slate-200/80 rounded-3xl p-6 shadow-sm hover:shadow-md transition-all group">
-              <div className="flex justify-between items-start mb-4">
-                <div className={`p-3 rounded-2xl ${bg} ${color}`}>
-                  <Icon className="w-6 h-6" />
-                </div>
-                <div className="flex items-center gap-2">
-                   <span className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg ${rule.type === 'Statutory' ? 'bg-slate-100 text-slate-600' : 'bg-primary-50 text-primary-600'}`}>
-                      {rule.type}
-                   </span>
-                </div>
-              </div>
-              <h3 className="font-black text-slate-800 mb-1">{rule.name}</h3>
-              <p className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">{rule.id}</p>
-              
-              <div className="bg-slate-50 rounded-xl p-3 mb-4">
-                 <p className="text-xs font-bold text-slate-500 mb-1">Deduction Rate</p>
-                 <p className="font-bold text-slate-700 text-sm truncate">{rate}</p>
-              </div>
-
-              <div className="flex justify-between items-center pt-3 border-t border-slate-100">
-                 <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${active ? 'bg-emerald-500' : 'bg-slate-300'}`}></div>
-                    <span className="text-xs font-bold text-slate-500">{active ? 'Active Rule' : 'Inactive'}</span>
-                 </div>
-                 <button onClick={() => openRuleModal(rule)} className="text-slate-400 hover:text-primary-900 transition-colors">
-                    <Settings className="w-4 h-4" />
-                 </button>
-              </div>
-            </div>
-           );
-        })}
-      </div>
-
-      {/* Impacted Employees Section */}
-      <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-slate-200/60 flex justify-between items-center bg-slate-50/50">
-           <h3 className="font-black text-slate-800 flex items-center gap-2"><Users className="w-5 h-5 text-slate-400"/> Recent Custom Deductions (Advances)</h3>
-           <button onClick={() => openAdvanceModal()} className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 hover:border-primary-200 hover:bg-primary-50 text-primary-700 rounded-lg font-bold text-xs transition-all">
-              <Plus className="w-3 h-3" />
-              Add Advance
-           </button>
-        </div>
-        <div className="p-0 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-             <thead>
-               <tr className="border-b border-slate-100">
-                  <th className="py-3 px-5 text-xs font-bold text-slate-400 uppercase tracking-wider">Employee</th>
-                  <th className="py-3 px-5 text-xs font-bold text-slate-400 uppercase tracking-wider">Amount</th>
-                  <th className="py-3 px-5 text-xs font-bold text-slate-400 uppercase tracking-wider">Installments</th>
-                  <th className="py-3 px-5 text-xs font-bold text-slate-400 uppercase tracking-wider">Status</th>
-                  <th className="py-3 px-5 text-xs font-bold text-slate-400 uppercase tracking-wider text-right">Actions</th>
-               </tr>
-             </thead>
-             <tbody className="divide-y divide-slate-100">
-               {advances.length === 0 ? (
-                 <tr>
-                   <td colSpan={5} className="py-8 text-center text-slate-500 font-medium text-sm">No advances found</td>
-                 </tr>
-               ) : (
-                 advances.map(advance => (
-                   <tr key={advance.id} className="hover:bg-slate-50/50 transition-colors group">
-                      <td className="py-3 px-5 font-bold text-slate-700 text-sm">{advance.employeeName}</td>
-                      <td className="py-3 px-5 font-bold text-slate-700 text-sm">${advance.amount.toFixed(2)}</td>
-                      <td className="py-3 px-5 font-medium text-slate-500 text-sm">{advance.installmentsPaid} of {advance.installments}</td>
-                      <td className="py-3 px-5">
-                        <span className={`px-2 py-1 text-xs font-bold rounded-lg ${advance.status === 'Recovering' ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600'}`}>
-                          {advance.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-5 text-right opacity-0 group-hover:opacity-100 transition-opacity flex justify-end gap-2">
-                        <button onClick={() => openAdvanceModal(advance)} className="text-slate-400 hover:text-primary-600 p-1">
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button onClick={() => deleteAdvance(advance.id)} className="text-slate-400 hover:text-rose-600 p-1">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                   </tr>
-                 ))
-               )}
-             </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Rule Modal */}
-      {isRuleModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-              <h3 className="font-black text-slate-800 text-lg">{editingRule ? 'Edit Rule' : 'New Rule'}</h3>
-              <button onClick={() => setIsRuleModalOpen(false)} className="text-slate-400 hover:text-slate-600">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={saveRule} className="p-6 space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Rule Name</label>
-                <input 
-                  required
-                  type="text" 
-                  value={ruleForm.name || ''}
-                  onChange={e => setRuleForm({...ruleForm, name: e.target.value})}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                  placeholder="e.g. Health Insurance"
-                />
-              </div>
-              <div className="grid grid-cols-1 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Type</label>
-                    <select 
-                      value={ruleForm.type || 'Custom'}
-                      onChange={e => setRuleForm({...ruleForm, type: e.target.value})}
-                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                    >
-                      <option value="Statutory">Statutory</option>
-                      <option value="Custom">Custom</option>
-                    </select>
-                  </div>
-              </div>
-              
-              <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Flat Amount ($)</label>
-                    <input 
-                      type="number" 
-                      min="0" step="0.01"
-                      value={ruleForm.amount || ''}
-                      onChange={e => setRuleForm({...ruleForm, amount: parseFloat(e.target.value) || null, percentage: null})}
-                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Percentage (%)</label>
-                    <input 
-                      type="number" 
-                      min="0" max="100" step="0.1"
-                      value={ruleForm.percentage || ''}
-                      onChange={e => setRuleForm({...ruleForm, percentage: parseFloat(e.target.value) || null, amount: null})}
-                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                    />
-                  </div>
-              </div>
-              
-              <div className="flex justify-between items-center pt-6 mt-6 border-t border-slate-100">
-                {editingRule ? (
-                  <button type="button" onClick={() => handleDeleteRule(editingRule.id)} className="px-4 py-2.5 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl font-bold text-sm transition-colors flex items-center gap-2">
-                    <Trash2 className="w-4 h-4" /> Delete
-                  </button>
-                ) : <div></div>}
-                <div className="flex gap-3">
-                  <button type="button" onClick={() => setIsRuleModalOpen(false)} className="px-4 py-2.5 text-slate-600 hover:bg-slate-50 rounded-xl font-bold text-sm transition-colors">
-                    Cancel
-                  </button>
-                  <button type="submit" className="px-6 py-2.5 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
-                    Save
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
+      {message && (
+        <div className={`flex justify-between items-center px-4 py-3 rounded-2xl text-sm font-bold ${message.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
+          <span>{message.text}</span>
+          <button onClick={() => setMessage(null)}><X className="w-4 h-4" /></button>
         </div>
       )}
 
-      {/* Advance Modal */}
-      {isAdvanceModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-              <h3 className="font-black text-slate-800 text-lg">{editingAdvance ? 'Edit Advance' : 'New Advance'}</h3>
-              <button onClick={() => setIsAdvanceModalOpen(false)} className="text-slate-400 hover:text-slate-600">
-                <X className="w-5 h-5" />
-              </button>
+      <div>
+        <h3 className="text-sm font-black text-slate-500 uppercase tracking-wider mb-3">Statutory (Kenya 2024/25, automatic)</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {STATUTORY_CARDS.map((c) => (
+            <div key={c.name} className="bg-white/80 rounded-3xl border border-slate-200/80 shadow-sm p-5">
+              <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600 inline-flex mb-3"><ShieldAlert className="w-5 h-5" /></div>
+              <h4 className="font-black text-slate-800">{c.name}</h4>
+              <p className="text-lg font-black text-primary-900">{c.rate}</p>
+              <p className="text-xs font-medium text-slate-500 mt-1">{c.note}</p>
             </div>
-            <form onSubmit={saveAdvance} className="p-6 space-y-4">
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <h3 className="text-sm font-black text-slate-500 uppercase tracking-wider mb-3">Allowances ({allowances.length})</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {allowances.map((r) => <RuleCard key={r.id} r={r} />)}
+          {!allowances.length && <p className="text-sm text-slate-500 col-span-full">No allowances yet (e.g. house, commuter allowance).</p>}
+        </div>
+      </div>
+
+      <div>
+        <h3 className="text-sm font-black text-slate-500 uppercase tracking-wider mb-3">Other Deductions ({deductions.length})</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {deductions.map((r) => <RuleCard key={r.id} r={r} />)}
+          {!deductions.length && <p className="text-sm text-slate-500 col-span-full">No other deductions yet (e.g. welfare, SACCO, union dues).</p>}
+        </div>
+      </div>
+
+      <div className="bg-white/80 rounded-3xl border border-slate-200/80 shadow-sm p-6">
+        <div className="flex flex-wrap items-center gap-3 mb-4">
+          <h3 className="font-black text-slate-800">Payslip preview</h3>
+          <span className="text-sm text-slate-500">for basic pay KES</span>
+          <input type="number" min="0" value={sampleBasic} onChange={(e) => setSampleBasic(e.target.value)} className="w-32 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold" />
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
+          {[
+            ["Gross", sample.gross], ["NSSF", sample.nssf], ["SHA", sample.sha], ["Housing Levy", sample.housingLevy], ["PAYE", sample.paye],
+            ["Other deductions", sample.other], ["Total deductions", sample.totalDeductions], ["Net pay", sample.net], ["Employer NSSF", sample.employerNssf], ["Employer Housing Levy", sample.employerHousingLevy],
+          ].map(([k, v]) => (
+            <div key={k as string} className="bg-slate-50 rounded-xl px-3 py-2">
+              <p className="text-[11px] font-bold text-slate-400">{k}</p>
+              <p className="font-black text-slate-800">KES {(v as number).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {open && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+              <h3 className="font-black text-slate-800 text-lg">{editing ? "Edit Rule" : "Add Allowance / Deduction"}</h3>
+              <button onClick={() => setOpen(false)} className="p-2 text-slate-400 hover:bg-slate-100 rounded-xl"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={submit} noValidate className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Employee Name</label>
-                <input 
-                  required
-                  type="text" 
-                  value={advanceForm.employeeName || ''}
-                  onChange={e => setAdvanceForm({...advanceForm, employeeName: e.target.value})}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                  placeholder="e.g. John Doe"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Total Amount ($)</label>
-                <input 
-                  required
-                  type="number" 
-                  min="0"
-                  step="0.01"
-                  value={advanceForm.amount || ''}
-                  onChange={e => setAdvanceForm({...advanceForm, amount: parseFloat(e.target.value)})}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                />
+                <label className="block text-sm font-bold text-slate-700 mb-1">Name</label>
+                <input name="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={input} placeholder="e.g. House Allowance, Staff Welfare" />
+                {errors.name && <p className="text-xs font-bold text-rose-600 mt-1">{errors.name}</p>}
               </div>
               <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Total Installments</label>
-                    <input 
-                      required
-                      type="number" 
-                      min="1"
-                      value={advanceForm.installments || ''}
-                      onChange={e => setAdvanceForm({...advanceForm, installments: parseInt(e.target.value)})}
-                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Installments Paid</label>
-                    <input 
-                      required
-                      type="number" 
-                      min="0"
-                      max={advanceForm.installments || 999}
-                      value={advanceForm.installmentsPaid || 0}
-                      onChange={e => setAdvanceForm({...advanceForm, installmentsPaid: parseInt(e.target.value)})}
-                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 transition-all"
-                    />
-                  </div>
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1">Type</label>
+                  <select name="type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className={input}>
+                    <option value="Allowance">Allowance (adds to pay)</option>
+                    <option value="Deduction">Deduction (taken from pay)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1">Basis</label>
+                  <select name="basis" value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })} className={input}>
+                    <option value="amount">Fixed KES per month</option>
+                    <option value="percentage">% of basic pay</option>
+                  </select>
+                </div>
               </div>
-
-              <div className="flex justify-between items-center pt-6 mt-6 border-t border-slate-100">
-                <div className="flex gap-3 ml-auto">
-                  <button type="button" onClick={() => setIsAdvanceModalOpen(false)} className="px-4 py-2.5 text-slate-600 hover:bg-slate-50 rounded-xl font-bold text-sm transition-colors">
-                    Cancel
-                  </button>
-                  <button type="submit" className="px-6 py-2.5 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
-                    Save
-                  </button>
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1">{form.basis === "amount" ? "Amount (KES)" : "Percentage (%)"}</label>
+                <input name="value" type="number" min="0" step="any" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} className={input} />
+                {errors.value && <p className="text-xs font-bold text-rose-600 mt-1">{errors.value}</p>}
+              </div>
+              <div className="pt-2 flex justify-between">
+                {editing ? (
+                  <button type="button" onClick={() => remove(editing)} disabled={saving} className="px-4 py-2.5 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl font-bold text-sm flex items-center gap-2"><Trash2 className="w-4 h-4" /> Delete</button>
+                ) : <span />}
+                <div className="flex gap-3">
+                  <button type="button" onClick={() => setOpen(false)} className="px-4 py-2.5 text-slate-600 hover:bg-slate-50 rounded-xl font-bold text-sm">Cancel</button>
+                  <button type="submit" disabled={saving} className="px-6 py-2.5 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm disabled:opacity-50">{saving ? "Saving..." : "Save Rule"}</button>
                 </div>
               </div>
             </form>

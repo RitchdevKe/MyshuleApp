@@ -3,8 +3,8 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Award, Vote, Activity, BarChart3, Plus, LayoutDashboard } from "lucide-react";
-import { getLeadershipLayoutStats } from "@/app/actions/studentLife";
+import { Award, Vote, Activity, BarChart3, LayoutDashboard } from "lucide-react";
+import { getLeadershipLayoutStats } from "@/app/actions/student-life/leadership";
 
 export default function LeadershipLayout({
   children,
@@ -14,28 +14,33 @@ export default function LeadershipLayout({
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
-    { label: "Active Leaders", value: "...", sub: "Current term", color: "from-primary-800 to-primary-900" },
-    { label: "Open Positions", value: "...", sub: "Vacancies", color: "from-emerald-600 to-teal-700" },
-    { label: "Elections", value: "...", sub: "Upcoming", color: "from-indigo-600 to-violet-700" },
-    { label: "Activities", value: "...", sub: "Pending approval", color: "from-amber-500 to-orange-600" },
+    { label: "Active Leaders", value: "...", sub: "Holding a post", color: "from-primary-800 to-primary-900" },
+    { label: "Open Positions", value: "...", sub: "Vacant posts", color: "from-emerald-600 to-teal-700" },
+    { label: "Elections", value: "...", sub: "Upcoming or live", color: "from-indigo-600 to-violet-700" },
+    { label: "Candidates", value: "...", sub: "In open elections", color: "from-amber-500 to-orange-600" },
   ]);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadStats() {
       try {
         const data = await getLeadershipLayoutStats();
+        if (cancelled) return;
         setStats([
-          { label: "Active Leaders", value: data.activeLeaders.toString(), sub: "Current term", color: "from-primary-800 to-primary-900" },
-          { label: "Open Positions", value: data.openPositions.toString(), sub: "Vacancies", color: "from-emerald-600 to-teal-700" },
-          { label: "Elections", value: data.upcomingElections.toString(), sub: "Upcoming", color: "from-indigo-600 to-violet-700" },
-          { label: "Activities", value: data.pendingActivities.toString(), sub: "Pending approval", color: "from-amber-500 to-orange-600" },
+          { label: "Active Leaders", value: String(data.activeLeaders), sub: "Holding a post", color: "from-primary-800 to-primary-900" },
+          { label: "Open Positions", value: String(data.openPositions), sub: "Vacant posts", color: "from-emerald-600 to-teal-700" },
+          { label: "Elections", value: String(data.openElections), sub: "Upcoming or live", color: "from-indigo-600 to-violet-700" },
+          { label: "Candidates", value: String(data.candidates), sub: "In open elections", color: "from-amber-500 to-orange-600" },
         ]);
       } catch (err) {
         console.error("Failed to load leadership stats", err);
       }
     }
     loadStats();
-  }, []);
+    // Pages dispatch this after a successful save so the header numbers stay current.
+    window.addEventListener("leadership:changed", loadStats);
+    return () => { cancelled = true; window.removeEventListener("leadership:changed", loadStats); };
+  }, [pathname]);
 
   const tabs = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },

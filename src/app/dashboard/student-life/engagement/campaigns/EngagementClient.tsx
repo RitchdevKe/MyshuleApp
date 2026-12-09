@@ -1,283 +1,383 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
-import { Users, Calendar, Megaphone, ClipboardList, Plus, Search, MapPin, Target, BarChart2, TrendingUp, Activity, CheckCircle2, X } from "lucide-react";
-import { EngagementCampaign, EngagementEvent, EngagementSurvey } from "@prisma/client";
-import { createCampaign, deleteCampaign, updateCampaign, createEvent, deleteEvent, updateEvent, createSurvey, deleteSurvey, updateSurvey } from "./actions";
+import React, { useMemo, useState, useTransition } from "react";
+import { Users, Calendar, Megaphone, ClipboardList, Plus, Search, MapPin, Target, TrendingUp, Activity, X, Pencil, Trash2, CheckCircle2, AlertCircle } from "lucide-react";
+import type { EngagementCampaign, EngagementEvent, EngagementSurvey } from "@prisma/client";
+import {
+  createCampaign, updateCampaign, deleteCampaign,
+  createEvent, updateEvent, deleteEvent,
+  createSurvey, updateSurvey, deleteSurvey,
+} from "@/app/actions/student-life/engagement";
+
+type Tab = "campaigns" | "events" | "surveys";
 
 interface EngagementClientProps {
   initialCampaigns: EngagementCampaign[];
   initialEvents: EngagementEvent[];
   initialSurveys: EngagementSurvey[];
-  tenantId: string;
+  userNames: Record<string, string>;
 }
 
-export default function EngagementClient({ initialCampaigns, initialEvents, initialSurveys, tenantId }: EngagementClientProps) {
-  const [activeTab, setActiveTab] = useState("campaigns");
+type FormState = {
+  name: string;
+  target: string; // campaign target / survey audience
+  status: string;
+  conversion: string;
+  date: string;
+  location: string;
+  rsvps: string;
+  responses: string;
+};
+
+const EMPTY_FORM: FormState = { name: "", target: "", status: "Active", conversion: "", date: "", location: "", rsvps: "", responses: "" };
+
+function toDateInput(d: Date | string) {
+  const date = new Date(d);
+  const off = date.getTimezoneOffset();
+  return new Date(date.getTime() - off * 60000).toISOString().slice(0, 10);
+}
+
+const inputCls = (err?: string) =>
+  `w-full border rounded-xl px-4 py-2.5 text-sm focus:outline-none ${err ? "border-red-400 focus:border-red-500" : "border-slate-200 focus:border-primary-500"}`;
+
+export default function EngagementClient({ initialCampaigns, initialEvents, initialSurveys, userNames }: EngagementClientProps) {
+  const [activeTab, setActiveTab] = useState<Tab>("campaigns");
   const [isPending, startTransition] = useTransition();
 
-  // Optimistic State
   const [campaigns, setCampaigns] = useState<EngagementCampaign[]>(initialCampaigns);
   const [events, setEvents] = useState<EngagementEvent[]>(initialEvents);
   const [surveys, setSurveys] = useState<EngagementSurvey[]>(initialSurveys);
 
-  // Forms states
+  const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
-  const [formData, setFormData] = useState({ name: "", targetOrAudience: "", location: "" });
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.name) return;
+  const flash = (type: "success" | "error", text: string) => {
+    setNotice({ type, text });
+    // Ask the engagement layout to refresh its header stats.
+    // Deferred so the stats request is not entangled with this transition (keeps buttons responsive).
+    if (type === "success") setTimeout(() => window.dispatchEvent(new Event("engagement:changed")), 0);
+    setTimeout(() => setNotice((n) => (n?.text === text ? null : n)), 5000);
+  };
 
+  const singular = activeTab === "campaigns" ? "campaign" : activeTab === "events" ? "event" : "survey";
+  // Rows created in this session are not in the server-loaded name map yet.
+  const [mine, setMine] = useState<Set<string>>(new Set());
+  const addedBy = (id: string | null) => (id && userNames[id]) || (id && mine.has(id) ? "You" : "—");
+  const noteMine = (createdById: string | null) => {
+    if (createdById && !userNames[createdById]) setMine((s) => new Set(s).add(createdById));
+  };
+
+  // ---- Stats (all derived from real rows) ----
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const in30 = new Date(startOfToday.getTime() + 30 * 86400000);
+  const activeCampaignsCount = campaigns.filter((c) => c.status === "Active").length;
+  const upcomingEventsCount = events.filter((e) => new Date(e.date) >= startOfToday && new Date(e.date) <= in30).length;
+  const withConversion = campaigns.filter((c) => c.conversion && !isNaN(parseInt(c.conversion, 10)));
+  const avgConversion = withConversion.length
+    ? Math.round(withConversion.reduce((a, c) => a + parseInt(c.conversion as string, 10), 0) / withConversion.length)
+    : null;
+  const totalResponses = surveys.reduce((a, s) => a + s.responses, 0);
+
+  // ---- Search ----
+  const q = search.trim().toLowerCase();
+  const filteredCampaigns = useMemo(() => campaigns.filter((c) => !q || c.name.toLowerCase().includes(q) || c.target.toLowerCase().includes(q)), [campaigns, q]);
+  const filteredEvents = useMemo(() => events.filter((e) => !q || e.name.toLowerCase().includes(q) || e.location.toLowerCase().includes(q)), [events, q]);
+  const filteredSurveys = useMemo(() => surveys.filter((s) => !q || s.name.toLowerCase().includes(q) || s.audience.toLowerCase().includes(q)), [surveys, q]);
+
+  // ---- Form ----
+  const openCreate = () => {
+    setEditingId(null);
+    setForm({ ...EMPTY_FORM, date: toDateInput(new Date()) });
+    setFieldErrors({});
+    setFormError(null);
+    setShowForm(true);
+  };
+
+  const openEdit = (row: EngagementCampaign | EngagementEvent | EngagementSurvey) => {
+    setEditingId(row.id);
+    setFieldErrors({});
+    setFormError(null);
     if (activeTab === "campaigns") {
-      startTransition(async () => {
-        const newCampaign = await createCampaign({
-          tenantId,
-          name: formData.name,
-          target: formData.targetOrAudience || "All Parents",
-          status: "Active",
-          conversion: "0%",
-        });
-        setCampaigns((prev) => [newCampaign, ...prev]);
-        setShowForm(false);
-        setFormData({ name: "", targetOrAudience: "", location: "" });
-      });
+      const c = row as EngagementCampaign;
+      setForm({ ...EMPTY_FORM, name: c.name, target: c.target, status: c.status, conversion: c.conversion ? c.conversion.replace(/%$/, "") : "" });
     } else if (activeTab === "events") {
-      startTransition(async () => {
-        const newEvent = await createEvent({
-          tenantId,
-          name: formData.name,
-          date: new Date(),
-          location: formData.location || "Main Hall",
-          rsvps: "0/0",
-        });
-        setEvents((prev) => [newEvent, ...prev]);
-        setShowForm(false);
-        setFormData({ name: "", targetOrAudience: "", location: "" });
-      });
-    } else if (activeTab === "surveys") {
-      startTransition(async () => {
-        const newSurvey = await createSurvey({
-          tenantId,
-          name: formData.name,
-          audience: formData.targetOrAudience || "Students",
-          responses: 0,
-          status: "Active",
-        });
-        setSurveys((prev) => [newSurvey, ...prev]);
-        setShowForm(false);
-        setFormData({ name: "", targetOrAudience: "", location: "" });
-      });
+      const e = row as EngagementEvent;
+      setForm({ ...EMPTY_FORM, name: e.name, date: toDateInput(e.date), location: e.location, rsvps: e.rsvps });
+    } else {
+      const s = row as EngagementSurvey;
+      setForm({ ...EMPTY_FORM, name: s.name, target: s.audience, status: s.status, responses: String(s.responses) });
     }
+    setShowForm(true);
   };
 
-  const handleDelete = (id: string, type: "campaign" | "event" | "survey") => {
-    if (!confirm("Are you sure?")) return;
+  const closeForm = () => {
+    if (isPending) return;
+    setShowForm(false);
+    setEditingId(null);
+  };
+
+  const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    const v = e.target.value;
+    setForm((f) => ({ ...f, [k]: v }));
+    setFieldErrors((fe) => {
+      const key = k === "target" && activeTab === "surveys" ? "audience" : k;
+      if (!fe[key]) return fe;
+      const next = { ...fe };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    // Client-side checks mirror the server so the user gets instant feedback.
+    const errs: Record<string, string> = {};
+    if (!form.name.trim()) errs.name = "Name is required.";
+    if (activeTab === "campaigns" && !form.target.trim()) errs.target = "Target audience is required.";
+    if (activeTab === "surveys" && !form.target.trim()) errs.audience = "Audience is required.";
+    if (activeTab === "events") {
+      if (!form.date) errs.date = "A valid date is required.";
+      if (!form.location.trim()) errs.location = "Location is required.";
+    }
+    if (Object.keys(errs).length) {
+      setFieldErrors(errs);
+      return;
+    }
+
+    const isEdit = !!editingId;
+    startTransition(async () => {
+      if (activeTab === "campaigns") {
+        const payload = { name: form.name, target: form.target, status: form.status, conversion: form.conversion };
+        const res = isEdit ? await updateCampaign(editingId!, payload) : await createCampaign(payload);
+        if (!res.ok) {
+          setFieldErrors(res.fieldErrors ?? {});
+          setFormError(res.error);
+          return;
+        }
+        noteMine(res.data.createdById);
+        setCampaigns((prev) => (isEdit ? prev.map((c) => (c.id === res.data.id ? res.data : c)) : [res.data, ...prev]));
+      } else if (activeTab === "events") {
+        const payload = { name: form.name, date: form.date, location: form.location, rsvps: form.rsvps };
+        const res = isEdit ? await updateEvent(editingId!, payload) : await createEvent(payload);
+        if (!res.ok) {
+          setFieldErrors(res.fieldErrors ?? {});
+          setFormError(res.error);
+          return;
+        }
+        noteMine(res.data.createdById);
+        setEvents((prev) =>
+          (isEdit ? prev.map((x) => (x.id === res.data.id ? res.data : x)) : [...prev, res.data]).sort((a, b) => +new Date(a.date) - +new Date(b.date)),
+        );
+      } else {
+        const payload = { name: form.name, audience: form.target, status: form.status, responses: form.responses };
+        const res = isEdit ? await updateSurvey(editingId!, payload) : await createSurvey(payload);
+        if (!res.ok) {
+          setFieldErrors(res.fieldErrors ?? {});
+          setFormError(res.error);
+          return;
+        }
+        noteMine(res.data.createdById);
+        setSurveys((prev) => (isEdit ? prev.map((s) => (s.id === res.data.id ? res.data : s)) : [res.data, ...prev]));
+      }
+      setShowForm(false);
+      setEditingId(null);
+      flash("success", `${singular[0].toUpperCase()}${singular.slice(1)} "${form.name.trim()}" ${isEdit ? "updated" : "created"}.`);
+    });
+  };
+
+  const handleDelete = (id: string, name: string, type: "campaign" | "event" | "survey") => {
+    if (!confirm(`Delete ${type} "${name}"? This cannot be undone.`)) return;
+    startTransition(async () => {
+      const res = type === "campaign" ? await deleteCampaign(id) : type === "event" ? await deleteEvent(id) : await deleteSurvey(id);
+      if (!res.ok) {
+        flash("error", res.error);
+        return;
+      }
+      if (type === "campaign") setCampaigns((p) => p.filter((c) => c.id !== id));
+      else if (type === "event") setEvents((p) => p.filter((e) => e.id !== id));
+      else setSurveys((p) => p.filter((s) => s.id !== id));
+      flash("success", `${type[0].toUpperCase()}${type.slice(1)} "${name}" deleted.`);
+    });
+  };
+
+  const toggleStatus = (row: EngagementCampaign | EngagementSurvey, type: "campaign" | "survey") => {
     startTransition(async () => {
       if (type === "campaign") {
-        await deleteCampaign(id);
-        setCampaigns((prev) => prev.filter((c) => c.id !== id));
-      } else if (type === "event") {
-        await deleteEvent(id);
-        setEvents((prev) => prev.filter((e) => e.id !== id));
-      } else if (type === "survey") {
-        await deleteSurvey(id);
-        setSurveys((prev) => prev.filter((s) => s.id !== id));
+        const c = row as EngagementCampaign;
+        const next = c.status === "Active" ? "Completed" : "Active";
+        const res = await updateCampaign(c.id, { name: c.name, target: c.target, status: next, conversion: c.conversion ?? "" });
+        if (!res.ok) return flash("error", res.error);
+        setCampaigns((p) => p.map((x) => (x.id === c.id ? res.data : x)));
+        flash("success", `Campaign "${c.name}" marked ${next}.`);
+      } else {
+        const s = row as EngagementSurvey;
+        const next = s.status === "Active" ? "Closed" : "Active";
+        const res = await updateSurvey(s.id, { name: s.name, audience: s.audience, status: next, responses: String(s.responses) });
+        if (!res.ok) return flash("error", res.error);
+        setSurveys((p) => p.map((x) => (x.id === s.id ? res.data : x)));
+        flash("success", `Survey "${s.name}" marked ${next}.`);
       }
     });
   };
 
-  const handleUpdateStatus = (id: string, type: "campaign" | "survey", currentStatus: string) => {
-    const newStatus = currentStatus === "Active" ? (type === "campaign" ? "Scheduled" : "Closed") : "Active";
-    startTransition(async () => {
-      if (type === "campaign") {
-        await updateCampaign(id, { status: newStatus });
-        setCampaigns((prev) => prev.map((c) => c.id === id ? { ...c, status: newStatus } : c));
-      } else if (type === "survey") {
-        await updateSurvey(id, { status: newStatus });
-        setSurveys((prev) => prev.map((s) => s.id === id ? { ...s, status: newStatus } : s));
-      }
-    });
-  };
+  const eventStatus = (d: Date) => (new Date(d) >= startOfToday ? { label: "Upcoming", cls: "bg-blue-100 text-blue-700" } : { label: "Past", cls: "bg-slate-200 text-slate-600" });
 
-  const activeCampaignsCount = campaigns.filter(c => c.status === "Active").length;
-  const upcomingEventsCount = events.length;
-  
-  // Calculate average engagement from campaign conversions (if available)
-  const avgEngagement = campaigns.length > 0 
-    ? Math.round(campaigns.reduce((acc, c) => acc + parseInt(c.conversion || "0", 10), 0) / campaigns.length)
-    : 0;
+  const FieldError = ({ name }: { name: string }) => (fieldErrors[name] ? <p className="text-xs font-bold text-red-600 mt-1">{fieldErrors[name]}</p> : null);
+
+  const tabBtn = (id: Tab, label: string, Icon: React.ElementType) => (
+    <button
+      onClick={() => { setActiveTab(id); setSearch(""); }}
+      className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-sm transition-all ${activeTab === id ? "bg-secondary-500 text-white shadow-sm" : "text-slate-500 hover:bg-slate-50 hover:text-slate-700"}`}
+    >
+      <Icon className="w-4 h-4" /> {label}
+    </button>
+  );
+
+  const actionBtns = (onEdit: () => void, onDelete: () => void) => (
+    <div className="flex justify-end gap-2">
+      <button onClick={onEdit} disabled={isPending} className="flex items-center gap-1 text-primary-900 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg font-bold text-xs disabled:opacity-50"><Pencil className="w-3.5 h-3.5" /> Edit</button>
+      <button onClick={onDelete} disabled={isPending} className="flex items-center gap-1 text-red-600 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg font-bold text-xs disabled:opacity-50"><Trash2 className="w-3.5 h-3.5" /> Delete</button>
+    </div>
+  );
+
+  const emptyRow = (text: string) => (
+    <tr><td colSpan={6} className="py-10 text-center text-slate-500 font-medium">{text}</td></tr>
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Quick Overview Stats */}
+    <div className="space-y-6 p-6">
+      {notice && (
+        <div role="status" className={`flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-bold border ${notice.type === "success" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"}`}>
+          {notice.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />} {notice.text}
+        </div>
+      )}
+
+      {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
-               <TrendingUp className="w-6 h-6" />
-            </div>
-            <div>
-               <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Avg. Engagement</p>
-               <h3 className="text-2xl font-black text-slate-800">{avgEngagement}%</h3>
-               <p className="text-xs font-bold text-emerald-600 mt-1">+4% this month</p>
-            </div>
-         </div>
-         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
-               <Activity className="w-6 h-6" />
-            </div>
-            <div>
-               <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Active Campaigns</p>
-               <h3 className="text-2xl font-black text-slate-800">{activeCampaignsCount}</h3>
-               <p className="text-xs font-bold text-slate-500 mt-1">Currently running</p>
-            </div>
-         </div>
-         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
-               <Calendar className="w-6 h-6" />
-            </div>
-            <div>
-               <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Upcoming Events</p>
-               <h3 className="text-2xl font-black text-slate-800">{upcomingEventsCount}</h3>
-               <p className="text-xs font-bold text-slate-500 mt-1">Next 30 days</p>
-            </div>
-         </div>
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
+          <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl"><TrendingUp className="w-6 h-6" /></div>
+          <div>
+            <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Avg. Conversion</p>
+            <h3 className="text-2xl font-black text-slate-800">{avgConversion === null ? "—" : `${avgConversion}%`}</h3>
+            <p className="text-xs font-bold text-slate-500 mt-1">{withConversion.length} campaign{withConversion.length === 1 ? "" : "s"} with a recorded rate</p>
+          </div>
+        </div>
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
+          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl"><Activity className="w-6 h-6" /></div>
+          <div>
+            <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Active Campaigns</p>
+            <h3 className="text-2xl font-black text-slate-800">{activeCampaignsCount}</h3>
+            <p className="text-xs font-bold text-slate-500 mt-1">of {campaigns.length} total · {totalResponses} survey responses</p>
+          </div>
+        </div>
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
+          <div className="p-3 bg-blue-50 text-blue-600 rounded-xl"><Calendar className="w-6 h-6" /></div>
+          <div>
+            <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Upcoming Events</p>
+            <h3 className="text-2xl font-black text-slate-800">{upcomingEventsCount}</h3>
+            <p className="text-xs font-bold text-slate-500 mt-1">Next 30 days</p>
+          </div>
+        </div>
       </div>
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-sm w-fit">
-        <button 
-           onClick={() => setActiveTab('campaigns')}
-           className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-sm transition-all ${activeTab === 'campaigns' ? 'bg-secondary-500 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}`}
-        >
-           <Megaphone className="w-4 h-4" /> Campaigns
-        </button>
-        <button 
-           onClick={() => setActiveTab('events')}
-           className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-sm transition-all ${activeTab === 'events' ? 'bg-secondary-500 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}`}
-        >
-           <Calendar className="w-4 h-4" /> Events & RSVPs
-        </button>
-        <button 
-           onClick={() => setActiveTab('surveys')}
-           className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-sm transition-all ${activeTab === 'surveys' ? 'bg-secondary-500 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}`}
-        >
-           <ClipboardList className="w-4 h-4" /> Surveys & Feedback
-        </button>
+        {tabBtn("campaigns", "Campaigns", Megaphone)}
+        {tabBtn("events", "Events & RSVPs", Calendar)}
+        {tabBtn("surveys", "Surveys & Feedback", ClipboardList)}
       </div>
 
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden min-h-[400px]">
-        {/* Header Actions */}
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
-           <div className="flex items-center gap-2 w-full md:w-auto relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input type="text" placeholder={`Search ${activeTab}...`} className="w-full md:w-80 pl-9 pr-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
-           </div>
-           <button 
-              onClick={() => setShowForm(true)}
-              disabled={isPending}
-              className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20 disabled:opacity-50">
-              <Plus className="w-4 h-4" />
-              Create New
-           </button>
+          <div className="flex items-center gap-2 w-full md:w-auto relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search ${activeTab}...`}
+              className="w-full md:w-80 pl-9 pr-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
+            />
+          </div>
+          <button onClick={openCreate} disabled={isPending} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm disabled:opacity-50">
+            <Plus className="w-4 h-4" /> New {singular}
+          </button>
         </div>
 
-        {/* Dynamic Content */}
-        <div className="p-0">
-           <div className="overflow-x-auto">
-             <table className="w-full text-left border-collapse">
-               <thead>
-                 <tr className="bg-slate-50/50">
-                   <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Name</th>
-                   {activeTab === 'campaigns' && <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Target Audience</th>}
-                   {activeTab === 'events' && <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Date & Location</th>}
-                   {activeTab === 'surveys' && <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Audience</th>}
-                   
-                   <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Metrics</th>
-                   <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Status</th>
-                   <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
-                 </tr>
-               </thead>
-               <tbody className="divide-y divide-slate-100">
-                 {/* Campaigns View */}
-                 {activeTab === 'campaigns' && campaigns.map((item) => (
-                   <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
-                     <td className="py-4 px-6 font-bold text-slate-800">{item.name}</td>
-                     <td className="py-4 px-6">
-                        <span className="flex items-center gap-1.5 text-sm text-slate-600 font-medium">
-                           <Target className="w-4 h-4 text-slate-400" /> {item.target}
-                        </span>
-                     </td>
-                     <td className="py-4 px-6 font-bold text-primary-600">{item.conversion || "0%"} Conv.</td>
-                     <td className="py-4 px-6 cursor-pointer" onClick={() => handleUpdateStatus(item.id, "campaign", item.status)}>
-                        <span className={`px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg ${item.status === 'Active' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{item.status}</span>
-                     </td>
-                     <td className="py-4 px-6 text-right flex justify-end gap-2">
-                        <button onClick={() => handleDelete(item.id, "campaign")} className="text-red-600 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg transition-all font-bold text-xs">Delete</button>
-                        <button className="text-white bg-primary-900 hover:bg-primary-800 px-4 py-2 rounded-xl transition-all shadow-sm font-bold text-sm">Manage</button>
-                     </td>
-                   </tr>
-                 ))}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50/50">
+                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Name</th>
+                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  {activeTab === "campaigns" ? "Target Audience" : activeTab === "events" ? "Date & Location" : "Audience"}
+                </th>
+                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Metrics</th>
+                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Status</th>
+                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Added by</th>
+                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {activeTab === "campaigns" && filteredCampaigns.map((item) => (
+                <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
+                  <td className="py-4 px-6 font-bold text-slate-800">{item.name}</td>
+                  <td className="py-4 px-6"><span className="flex items-center gap-1.5 text-sm text-slate-600 font-medium"><Target className="w-4 h-4 text-slate-400" /> {item.target}</span></td>
+                  <td className="py-4 px-6 font-bold text-primary-600">{item.conversion ? `${item.conversion} conv.` : "No rate yet"}</td>
+                  <td className="py-4 px-6">
+                    <button title="Click to toggle Active / Completed" disabled={isPending} onClick={() => toggleStatus(item, "campaign")}
+                      className={`px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg ${item.status === "Active" ? "bg-emerald-100 text-emerald-700" : item.status === "Scheduled" ? "bg-amber-100 text-amber-700" : "bg-slate-200 text-slate-600"}`}>{item.status}</button>
+                  </td>
+                  <td className="py-4 px-6 text-xs text-slate-500 font-medium">{addedBy(item.createdById)}</td>
+                  <td className="py-4 px-6">{actionBtns(() => openEdit(item), () => handleDelete(item.id, item.name, "campaign"))}</td>
+                </tr>
+              ))}
 
-                 {/* Events View */}
-                 {activeTab === 'events' && events.map((item) => (
-                   <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
-                     <td className="py-4 px-6 font-bold text-slate-800">{item.name}</td>
-                     <td className="py-4 px-6">
-                        <div className="flex flex-col gap-1">
-                           <span className="text-sm font-bold text-slate-700">{new Date(item.date).toLocaleDateString()}</span>
-                           <span className="flex items-center gap-1 text-xs text-slate-500"><MapPin className="w-3 h-3" /> {item.location}</span>
-                        </div>
-                     </td>
-                     <td className="py-4 px-6 font-bold text-indigo-600">{item.rsvps} RSVPs</td>
-                     <td className="py-4 px-6">
-                        <span className="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg bg-blue-100 text-blue-700">Upcoming</span>
-                     </td>
-                     <td className="py-4 px-6 text-right flex justify-end gap-2">
-                        <button onClick={() => handleDelete(item.id, "event")} className="text-red-600 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg transition-all font-bold text-xs">Delete</button>
-                        <button className="text-white bg-primary-900 hover:bg-primary-800 px-4 py-2 rounded-xl transition-all shadow-sm font-bold text-sm">Manage</button>
-                     </td>
-                   </tr>
-                 ))}
+              {activeTab === "events" && filteredEvents.map((item) => {
+                const st = eventStatus(item.date);
+                return (
+                  <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
+                    <td className="py-4 px-6 font-bold text-slate-800">{item.name}</td>
+                    <td className="py-4 px-6">
+                      <div className="flex flex-col gap-1">
+                        <span className="text-sm font-bold text-slate-700">{new Date(item.date).toLocaleDateString()}</span>
+                        <span className="flex items-center gap-1 text-xs text-slate-500"><MapPin className="w-3 h-3" /> {item.location}</span>
+                      </div>
+                    </td>
+                    <td className="py-4 px-6 font-bold text-indigo-600">{item.rsvps} RSVPs</td>
+                    <td className="py-4 px-6"><span className={`px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg ${st.cls}`}>{st.label}</span></td>
+                    <td className="py-4 px-6 text-xs text-slate-500 font-medium">{addedBy(item.createdById)}</td>
+                    <td className="py-4 px-6">{actionBtns(() => openEdit(item), () => handleDelete(item.id, item.name, "event"))}</td>
+                  </tr>
+                );
+              })}
 
-                 {/* Surveys View */}
-                 {activeTab === 'surveys' && surveys.map((item) => (
-                   <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
-                     <td className="py-4 px-6 font-bold text-slate-800">{item.name}</td>
-                     <td className="py-4 px-6">
-                        <span className="flex items-center gap-1.5 text-sm text-slate-600 font-medium">
-                           <Users className="w-4 h-4 text-slate-400" /> {item.audience}
-                        </span>
-                     </td>
-                     <td className="py-4 px-6 font-bold text-emerald-600">{item.responses} Responses</td>
-                     <td className="py-4 px-6 cursor-pointer" onClick={() => handleUpdateStatus(item.id, "survey", item.status)}>
-                        <span className={`px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg ${item.status === 'Active' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>{item.status}</span>
-                     </td>
-                     <td className="py-4 px-6 text-right flex justify-end gap-2">
-                        <button onClick={() => handleDelete(item.id, "survey")} className="text-red-600 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg transition-all font-bold text-xs">Delete</button>
-                        <button className="text-white bg-primary-900 hover:bg-primary-800 px-4 py-2 rounded-xl transition-all shadow-sm font-bold text-sm flex items-center gap-1 ml-auto"><BarChart2 className="w-4 h-4" /> Results</button>
-                     </td>
-                   </tr>
-                 ))}
-                 
-                 {activeTab === 'campaigns' && campaigns.length === 0 && (
-                   <tr>
-                     <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">No campaigns found.</td>
-                   </tr>
-                 )}
-                 {activeTab === 'events' && events.length === 0 && (
-                   <tr>
-                     <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">No events found.</td>
-                   </tr>
-                 )}
-                 {activeTab === 'surveys' && surveys.length === 0 && (
-                   <tr>
-                     <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">No surveys found.</td>
-                   </tr>
-                 )}
-               </tbody>
-             </table>
-           </div>
+              {activeTab === "surveys" && filteredSurveys.map((item) => (
+                <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
+                  <td className="py-4 px-6 font-bold text-slate-800">{item.name}</td>
+                  <td className="py-4 px-6"><span className="flex items-center gap-1.5 text-sm text-slate-600 font-medium"><Users className="w-4 h-4 text-slate-400" /> {item.audience}</span></td>
+                  <td className="py-4 px-6 font-bold text-emerald-600">{item.responses} responses</td>
+                  <td className="py-4 px-6">
+                    <button title="Click to toggle Active / Closed" disabled={isPending} onClick={() => toggleStatus(item, "survey")}
+                      className={`px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-lg ${item.status === "Active" ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{item.status}</button>
+                  </td>
+                  <td className="py-4 px-6 text-xs text-slate-500 font-medium">{addedBy(item.createdById)}</td>
+                  <td className="py-4 px-6">{actionBtns(() => openEdit(item), () => handleDelete(item.id, item.name, "survey"))}</td>
+                </tr>
+              ))}
+
+              {activeTab === "campaigns" && filteredCampaigns.length === 0 && emptyRow(campaigns.length ? "No campaigns match your search." : "No campaigns yet. Click \"New campaign\" to create one.")}
+              {activeTab === "events" && filteredEvents.length === 0 && emptyRow(events.length ? "No events match your search." : "No events yet. Click \"New event\" to create one.")}
+              {activeTab === "surveys" && filteredSurveys.length === 0 && emptyRow(surveys.length ? "No surveys match your search." : "No surveys yet. Click \"New survey\" to create one.")}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -285,52 +385,78 @@ export default function EngagementClient({ initialCampaigns, initialEvents, init
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden">
             <div className="p-6 border-b border-slate-100 flex justify-between items-center">
-              <h3 className="font-bold text-slate-800">
-                {activeTab === 'campaigns' && 'Create Campaign'}
-                {activeTab === 'events' && 'Create Event'}
-                {activeTab === 'surveys' && 'Create Survey'}
-              </h3>
-              <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
+              <h3 className="font-bold text-slate-800">{editingId ? "Edit" : "Create"} {singular}</h3>
+              <button onClick={closeForm} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleCreateSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="p-6 space-y-4">
+              {formError && <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-bold">{formError}</div>}
               <div>
-                <label className="block text-xs font-bold text-slate-500 mb-1">Name</label>
-                <input 
-                  required 
-                  type="text" 
-                  value={formData.name}
-                  onChange={e => setFormData(f => ({ ...f, name: e.target.value }))}
-                  className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary-500" 
-                />
+                <label className="block text-xs font-bold text-slate-500 mb-1">Name *</label>
+                <input name="name" type="text" value={form.name} onChange={set("name")} className={inputCls(fieldErrors.name)} />
+                <FieldError name="name" />
               </div>
-              
-              {activeTab !== 'events' && (
+
+              {activeTab !== "events" && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1">Target Audience</label>
-                  <input 
-                    type="text" 
-                    value={formData.targetOrAudience}
-                    onChange={e => setFormData(f => ({ ...f, targetOrAudience: e.target.value }))}
-                    className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary-500" 
-                  />
+                  <label className="block text-xs font-bold text-slate-500 mb-1">{activeTab === "campaigns" ? "Target audience *" : "Audience *"}</label>
+                  <input name="target" type="text" placeholder={activeTab === "campaigns" ? "e.g. All Parents" : "e.g. Grade 7 students"} value={form.target} onChange={set("target")}
+                    className={inputCls(fieldErrors.target || fieldErrors.audience)} />
+                  <FieldError name={activeTab === "campaigns" ? "target" : "audience"} />
                 </div>
               )}
 
-              {activeTab === 'events' && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1">Location</label>
-                  <input 
-                    type="text" 
-                    value={formData.location}
-                    onChange={e => setFormData(f => ({ ...f, location: e.target.value }))}
-                    className="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary-500" 
-                  />
+              {activeTab !== "events" && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1">Status</label>
+                    <select name="status" value={form.status} onChange={set("status")} className={inputCls(fieldErrors.status)}>
+                      {(activeTab === "campaigns" ? ["Active", "Scheduled", "Completed"] : ["Active", "Closed"]).map((s) => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                    <FieldError name="status" />
+                  </div>
+                  {activeTab === "campaigns" ? (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">Conversion % (optional)</label>
+                      <input name="conversion" type="number" min={0} max={100} value={form.conversion} onChange={set("conversion")} className={inputCls(fieldErrors.conversion)} />
+                      <FieldError name="conversion" />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">Responses</label>
+                      <input name="responses" type="number" min={0} value={form.responses} onChange={set("responses")} className={inputCls(fieldErrors.responses)} />
+                      <FieldError name="responses" />
+                    </div>
+                  )}
                 </div>
               )}
-              
+
+              {activeTab === "events" && (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">Date *</label>
+                      <input name="date" type="date" value={form.date} onChange={set("date")} className={inputCls(fieldErrors.date)} />
+                      <FieldError name="date" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">RSVPs (e.g. 12/40)</label>
+                      <input name="rsvps" type="text" value={form.rsvps} onChange={set("rsvps")} className={inputCls(fieldErrors.rsvps)} />
+                      <FieldError name="rsvps" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1">Location *</label>
+                    <input name="location" type="text" placeholder="e.g. Main Hall" value={form.location} onChange={set("location")} className={inputCls(fieldErrors.location)} />
+                    <FieldError name="location" />
+                  </div>
+                </>
+              )}
+
               <div className="pt-4 flex justify-end gap-3">
-                <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 font-bold text-slate-600 text-sm">Cancel</button>
-                <button type="submit" disabled={isPending} className="px-6 py-2 bg-primary-900 text-white font-bold rounded-xl text-sm disabled:opacity-50">Save</button>
+                <button type="button" onClick={closeForm} disabled={isPending} className="px-4 py-2 font-bold text-slate-600 text-sm">Cancel</button>
+                <button type="submit" disabled={isPending} className="px-6 py-2 bg-primary-900 text-white font-bold rounded-xl text-sm disabled:opacity-50">
+                  {isPending ? "Saving..." : editingId ? "Save changes" : "Save"}
+                </button>
               </div>
             </form>
           </div>

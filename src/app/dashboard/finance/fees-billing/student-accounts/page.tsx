@@ -1,4 +1,5 @@
 import React from "react";
+import Link from "next/link";
 import { FileText } from "lucide-react";
 import { fetchStudentAccounts, fetchClasses } from "./actions";
 import FilterControls from "./FilterControls";
@@ -8,6 +9,7 @@ const getStatusStyle = (status: string) => {
     case "Cleared": return "bg-emerald-50 text-emerald-600 border border-emerald-200";
     case "Arrears": return "bg-rose-50 text-rose-600 border border-rose-200";
     case "Overpaid": return "bg-blue-50 text-blue-600 border border-blue-200";
+    case "Not billed": return "bg-slate-50 text-slate-500 border border-slate-200";
     default: return "bg-amber-50 text-amber-600 border border-amber-200"; // Partial
   }
 };
@@ -53,7 +55,7 @@ export default async function StudentAccountsPage({
             <tr className="bg-slate-50/80 border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-500 font-black">
               <th className="p-4 pl-6">Student</th>
               <th className="p-4">Grade/Class</th>
-              <th className="p-4 text-right">Opening Bal.</th>
+              <th className="p-4 text-right">Invoices</th>
               <th className="p-4 text-right">Charges</th>
               <th className="p-4 text-right">Payments</th>
               <th className="p-4 text-right">Balance Due</th>
@@ -70,7 +72,7 @@ export default async function StudentAccountsPage({
               </tr>
             ) : (
               students.map((student) => (
-                <tr key={student.id} className="hover:bg-slate-50/50 transition-colors group cursor-pointer">
+                <tr key={student.id} data-adm={student.adm} className="hover:bg-slate-50/50 transition-colors group">
                   <td className="p-4 pl-6">
                     <div className="flex items-center gap-3">
                       <div className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${getAvatarStyle(student.status)}`}>
@@ -83,7 +85,7 @@ export default async function StudentAccountsPage({
                     </div>
                   </td>
                   <td className="p-4 text-slate-600 font-semibold">{student.class}</td>
-                  <td className="p-4 text-right text-slate-500">{formatCurrency(student.op)}</td>
+                  <td className="p-4 text-right text-slate-500">{student.invoices}</td>
                   <td className="p-4 text-right font-bold text-slate-700">{formatCurrency(student.charges)}</td>
                   <td className="p-4 text-right font-bold text-emerald-600">{formatCurrency(student.paid)}</td>
                   <td className="p-4 text-right font-black text-slate-800">{formatCurrency(student.bal)}</td>
@@ -93,9 +95,9 @@ export default async function StudentAccountsPage({
                     </span>
                   </td>
                   <td className="p-4 pr-6 text-right">
-                    <button className="p-2 text-slate-400 hover:text-primary-900 hover:bg-primary-50 rounded-xl transition-colors">
+                    <Link href={`/dashboard/finance/fees-billing/statements?studentId=${student.id}`} title="View statement" aria-label={`Statement for ${student.name}`} className="inline-flex p-2 text-slate-400 hover:text-primary-900 hover:bg-primary-50 rounded-xl transition-colors">
                       <FileText className="w-5 h-5" />
-                    </button>
+                    </Link>
                   </td>
                 </tr>
               ))

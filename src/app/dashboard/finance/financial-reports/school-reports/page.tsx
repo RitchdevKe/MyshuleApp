@@ -1,123 +1,60 @@
 import React from "react";
-import { Plus, MoreHorizontal, Sparkles } from "lucide-react";
+import prisma from "@/lib/prisma";
+import { getActor } from "@/lib/ownership";
+import { endOf, r2, resolvePeriod, startOf, yearOptions } from "../_lib/reports";
+import ReportToolbar from "../_lib/ReportToolbar";
+import { Kpi, money } from "../_lib/ui";
 
-const mockData = [
-  {
-    "id": "1001",
-    "col1": "Data A",
-    "col2": "Data B",
-    "col3": "Data C",
-    "col4": "Data D",
-    "status": "Paid"
-  },
-  {
-    "id": "1002",
-    "col1": "Data X",
-    "col2": "Data Y",
-    "col3": "Data Z",
-    "col4": "Data W",
-    "status": "Pending"
-  },
-  {
-    "id": "1003",
-    "col1": "Data M",
-    "col2": "Data N",
-    "col3": "Data O",
-    "col4": "Data P",
-    "status": "Overdue"
-  },
-  {
-    "id": "1004",
-    "col1": "Data Q",
-    "col2": "Data R",
-    "col3": "Data S",
-    "col4": "Data T",
-    "status": "Draft"
+export const dynamic = "force-dynamic";
+
+/** Fee billing and collection by term and class (from invoices, which post to Fees Receivable / Fee Income). */
+export default async function SchoolReportsPage({ searchParams }: { searchParams: Promise<{ yearId?: string; from?: string; to?: string }> }) {
+  const sp = await searchParams;
+  const { tenantId } = await getActor();
+  const years = await yearOptions(tenantId);
+  const period = resolvePeriod(years, sp);
+  const invoices = await prisma.invoice.findMany({
+    where: { tenantId, status: { notIn: ["CANCELLED", "DRAFT"] }, issueDate: { gte: startOf(period.from), lte: endOf(period.to) } },
+    select: {
+      totalAmount: true, amountPaid: true, balanceDue: true, studentId: true,
+      academicTerm: { select: { name: true, academicYear: { select: { name: true } } } },
+      student: { select: { enrollments: { select: { class: { select: { name: true } }, academicYear: { select: { startDate: true } } }, orderBy: { academicYear: { startDate: "desc" } }, take: 1 } } },
+    },
+  });
+  const groups = new Map<string, { term: string; cls: string; students: Set<string>; billed: number; paid: number; balance: number }>();
+  for (const i of invoices) {
+    const term = `${i.academicTerm.academicYear?.name ?? ""} ${i.academicTerm.name}`.trim();
+    const cls = i.student.enrollments[0]?.class.name ?? "No class";
+    const key = `${term}|${cls}`;
+    const g = groups.get(key) ?? { term, cls, students: new Set<string>(), billed: 0, paid: 0, balance: 0 };
+    g.students.add(i.studentId);
+    g.billed += i.totalAmount;
+    g.paid += i.amountPaid;
+    g.balance += i.balanceDue;
+    groups.set(key, g);
   }
-];
-
-export default function SchoolreportsPage() {
+  const rows = Array.from(groups.values()).sort((a, b) => a.term.localeCompare(b.term) || a.cls.localeCompare(b.cls, undefined, { numeric: true }));
+  const tot = rows.reduce((a, r) => ({ billed: a.billed + r.billed, paid: a.paid + r.paid, balance: a.balance + r.balance }), { billed: 0, paid: 0, balance: 0 });
+  const csv: (string | number)[][] = [["Term", "Class", "Students", "Billed", "Paid", "Balance", "Collection %"], ...rows.map((r) => [r.term, r.cls, r.students.size, r2(r.billed), r2(r.paid), r2(r.balance), r.billed ? ((r.paid / r.billed) * 100).toFixed(1) : "0"])];
   return (
-    <div className="bg-white border-t-4 border-t-primary-900 border-l border-r border-b border-slate-200 rounded-xl shadow-md overflow-hidden flex flex-col min-h-[400px]">
-      
-      {/* Table Toolbar */}
-      <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50/50">
-        <div>
-          <h2 className="text-lg font-bold text-slate-800">School Financial Reports</h2>
-        </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          <button className="flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-primary-900 rounded-lg hover:bg-primary-800 transition-colors shadow-sm"><Plus className="w-4 h-4" />Generate Report</button>
-        </div>
+    <div className="space-y-8">
+      <ReportToolbar title="School Fee Report" subtitle={`Fees billed and collected by term and class for invoices issued ${period.label}.`} years={years} period={period} csv={csv} csvName="fees-by-class" />
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+        <Kpi label="Billed" value={money(tot.billed)} />
+        <Kpi label="Collected on invoices" value={money(tot.paid)} tone="emerald" />
+        <Kpi label="Outstanding" value={money(tot.balance)} tone="rose" />
+        <Kpi label="Collection rate" value={tot.billed ? `${((tot.paid / tot.billed) * 100).toFixed(1)}%` : "-"} tone="primary" />
       </div>
-
-      {/* Content Area */}
-      <div className="flex-1 overflow-x-auto">
-        <table className="w-full text-left text-sm text-slate-600">
-          <thead className="bg-primary-900 text-xs uppercase font-bold text-white border-b border-primary-900">
-            <tr>
-              <th className="px-6 py-4">Report Type</th>
-              <th className="px-6 py-4">Date Range</th>
-              <th className="px-6 py-4">Target Audience</th>
-              <th className="px-6 py-4">Status</th>
-              <th className="px-6 py-4 text-right">Actions</th>
-            </tr>
-          </thead>
+      <div className="rounded-3xl border border-slate-200 overflow-hidden">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-primary-900 text-white text-xs uppercase"><tr><th className="px-6 py-3">Term</th><th className="px-6 py-3">Class</th><th className="px-6 py-3 text-right">Students</th><th className="px-6 py-3 text-right">Billed</th><th className="px-6 py-3 text-right">Paid</th><th className="px-6 py-3 text-right">Balance</th><th className="px-6 py-3 text-right">Collected</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {mockData.map((row, i) => (
-              <tr key={i} className="hover:bg-primary-50/50 border-l-2 border-transparent hover:border-l-primary-500 transition-colors transition-colors group">
-                <td className="px-6 py-4 font-bold text-slate-800">{row.id}</td>
-                <td className="px-6 py-4 font-medium">{row.col1}</td>
-                <td className="px-6 py-4">{row.col2}</td>
-                <td className="px-6 py-4 text-slate-500">{row.col3}</td>
-                
-                {/* Dynamically handle Status Badge vs Normal Column based on pageDef.cols length */}
-                {false ? (
-                  <>
-                    <td className="px-6 py-4 text-slate-500">{row.col4}</td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold
-                        ${row.status === 'Paid' ? 'bg-green-50 text-green-700' : 
-                          row.status === 'Pending' ? 'bg-orange-50 text-orange-700' :
-                          row.status === 'Overdue' ? 'bg-red-50 text-red-700' :
-                          'bg-slate-100 text-slate-700'}
-                      `}>
-                        {row.status}
-                      </span>
-                    </td>
-                  </>
-                ) : (
-                  <td className="px-6 py-4">
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold
-                      ${row.status === 'Paid' ? 'bg-green-50 text-green-700' : 
-                        row.status === 'Pending' ? 'bg-orange-50 text-orange-700' :
-                        row.status === 'Overdue' ? 'bg-red-50 text-red-700' :
-                        'bg-slate-100 text-slate-700'}
-                    `}>
-                      {row.status}
-                    </span>
-                  </td>
-                )}
-
-                <td className="px-6 py-4 text-right">
-                  <button className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-md transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100">
-                    <MoreHorizontal className="w-5 h-5" />
-                  </button>
-                </td>
-              </tr>
+            {rows.length === 0 ? <tr><td colSpan={7} className="px-6 py-10 text-center text-slate-500">No invoices issued in this period.</td></tr> : rows.map((r) => (
+              <tr key={`${r.term}|${r.cls}`}><td className="px-6 py-2">{r.term}</td><td className="px-6 py-2 font-semibold">{r.cls}</td><td className="px-6 py-2 text-right">{r.students.size}</td><td className="px-6 py-2 text-right">{money(r.billed)}</td><td className="px-6 py-2 text-right">{money(r.paid)}</td><td className="px-6 py-2 text-right">{money(r.balance)}</td><td className="px-6 py-2 text-right font-bold">{r.billed ? `${((r.paid / r.billed) * 100).toFixed(1)}%` : "-"}</td></tr>
             ))}
           </tbody>
         </table>
       </div>
-      
-      {/* Footer */}
-      <div className="p-4 border-t border-slate-200 flex items-center justify-between text-sm text-slate-500 bg-slate-50/50 mt-auto">
-        <span>Showing 4 records</span>
-        <div className="flex gap-1">
-          <button className="px-3 py-1 border border-slate-200 bg-white rounded hover:bg-slate-50 disabled:opacity-50" disabled>Prev</button>
-          <button className="px-3 py-1 border border-slate-200 bg-white rounded hover:bg-slate-50 disabled:opacity-50" disabled>Next</button>
-        </div>
-      </div>
-
     </div>
   );
 }

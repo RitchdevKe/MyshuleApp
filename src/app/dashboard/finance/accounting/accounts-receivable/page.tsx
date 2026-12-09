@@ -1,165 +1,164 @@
 import React from "react";
-import { Plus, Search, Filter, MoreHorizontal, FileText, Send } from "lucide-react";
+import Link from "next/link";
+import { Plus, Search, FileText } from "lucide-react";
 import prisma from "@/lib/prisma";
-import { requireTenantId } from "@/lib/tenant";
-import { createInvoice } from "./actions";
+import type { Prisma } from "@prisma/client";
+import { getActor } from "@/lib/ownership";
 
-export default async function AccountsReceivablePage() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+export const dynamic = "force-dynamic";
+const PAGE_SIZE = 50;
+const DAY = 86400000;
 
-  // Fetch real invoices
-  const invoicesData = await prisma.invoice.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    include: { student: true },
-    orderBy: { issueDate: 'desc' }
-  });
-
-  // Calculate aggregates
+export default async function AccountsReceivablePage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string }> }) {
+  const sp = await searchParams;
+  const { tenantId } = await getActor();
+  const q = (sp.q ?? "").trim();
+  const status = sp.status ?? "OPEN";
+  const page = Math.max(1, parseInt(sp.page ?? "1", 10) || 1);
   const now = new Date();
-  let totalOutstanding = 0;
-  let overdueAmount = 0;
 
-  invoicesData.forEach(inv => {
-    if (inv.status !== "PAID" && inv.status !== "CANCELLED") {
-      totalOutstanding += inv.balanceDue;
-      if (inv.dueDate < now) {
-        overdueAmount += inv.balanceDue;
-      }
-    }
-  });
+  const open: Prisma.InvoiceWhereInput = { tenantId, status: { in: ["UNPAID", "PARTIALLY_PAID"] }, balanceDue: { gt: 0 } };
+  const where: Prisma.InvoiceWhereInput = {
+    tenantId,
+    ...(status === "OPEN" ? { status: { in: ["UNPAID", "PARTIALLY_PAID"] }, balanceDue: { gt: 0 } }
+      : status === "OVERDUE" ? { status: { in: ["UNPAID", "PARTIALLY_PAID"] }, balanceDue: { gt: 0 }, dueDate: { lt: now } }
+      : status === "ALL" ? {} : { status: status as any }),
+    ...(q ? { OR: [
+      { invoiceNumber: { contains: q, mode: "insensitive" } },
+      { student: { firstName: { contains: q, mode: "insensitive" } } },
+      { student: { lastName: { contains: q, mode: "insensitive" } } },
+      { student: { admissionNumber: { contains: q, mode: "insensitive" } } },
+    ] } : {}),
+  };
 
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const paymentsThisMonth = await prisma.payment.aggregate({
-    where: {
-      tenantId: DEFAULT_TENANT_ID,
-      paymentDate: { gte: startOfMonth }
-    },
-    _sum: { amount: true }
-  });
-  const collectedThisMonth = paymentsThisMonth._sum.amount || 0;
+  const [openInvoices, invoices, count, collected, ledger] = await Promise.all([
+    prisma.invoice.findMany({ where: open, select: { balanceDue: true, dueDate: true } }),
+    prisma.invoice.findMany({
+      where,
+      include: { student: { select: { firstName: true, lastName: true, admissionNumber: true } } },
+      orderBy: [{ dueDate: "asc" }, { invoiceNumber: "asc" }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+    }),
+    prisma.invoice.count({ where }),
+    prisma.payment.aggregate({ where: { tenantId, paymentDate: { gte: startOfMonth }, status: { notIn: ["REVERSED", "FAILED"] } }, _sum: { amount: true } }),
+    prisma.journalLine.aggregate({
+      where: { account: { tenantId, systemKey: "FEES_RECEIVABLE" }, journalEntry: { tenantId, status: "POSTED" } },
+      _sum: { debit: true, credit: true },
+    }),
+  ]);
 
-  // Format invoices for display
-  const invoices = invoicesData.map(inv => ({
-    id: inv.invoiceNumber,
-    customer: inv.student ? `${inv.student.firstName} ${inv.student.lastName}` : "Unknown Student",
-    date: inv.issueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-    dueDate: inv.dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-    amount: inv.totalAmount,
-    status: inv.status === "PAID" ? "Paid" : 
-            inv.status === "PARTIALLY_PAID" ? "Partial" :
-            inv.dueDate < now ? "Overdue" : "Open"
-  }));
+  const aging = { current: 0, d30: 0, d60: 0, d90: 0, over90: 0 };
+  let outstanding = 0;
+  for (const inv of openInvoices) {
+    outstanding += inv.balanceDue;
+    const late = Math.floor((now.getTime() - inv.dueDate.getTime()) / DAY);
+    if (late <= 0) aging.current += inv.balanceDue;
+    else if (late <= 30) aging.d30 += inv.balanceDue;
+    else if (late <= 60) aging.d60 += inv.balanceDue;
+    else if (late <= 90) aging.d90 += inv.balanceDue;
+    else aging.over90 += inv.balanceDue;
+  }
+  const ledgerBalance = (ledger._sum.debit ?? 0) - (ledger._sum.credit ?? 0);
+  const k = (n: number) => `KSh ${Math.round(n).toLocaleString()}`;
+  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+  const link = (p: Record<string, string | number>) => {
+    const u = new URLSearchParams({ ...(q ? { q } : {}), status, ...Object.fromEntries(Object.entries(p).map(([a, b]) => [a, String(b)])) });
+    return `?${u}`;
+  };
 
   return (
     <div className="space-y-6">
-      
-      {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="bg-white/80 backdrop-blur-md p-5 rounded-3xl border border-slate-200/80 shadow-sm">
-          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Total Outstanding</p>
-          <p className="text-2xl font-black text-slate-800">KSh {totalOutstanding.toLocaleString()}</p>
+        <div className="bg-white/80 p-5 rounded-3xl border border-slate-200/80 shadow-sm">
+          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Outstanding (open invoices)</p>
+          <p className="text-2xl font-black text-slate-800">{k(outstanding)}</p>
+          <p className="text-xs text-slate-500 mt-1">{openInvoices.length} invoices</p>
         </div>
-        <div className="bg-rose-50/80 backdrop-blur-md p-5 rounded-3xl border border-rose-100 shadow-sm">
-          <p className="text-xs font-bold text-rose-500 uppercase tracking-wider mb-1">Overdue Invoices</p>
-          <p className="text-2xl font-black text-rose-700">KSh {overdueAmount.toLocaleString()}</p>
+        <div className="bg-rose-50/80 p-5 rounded-3xl border border-rose-100 shadow-sm">
+          <p className="text-xs font-bold text-rose-500 uppercase tracking-wider mb-1">Overdue</p>
+          <p className="text-2xl font-black text-rose-700">{k(outstanding - aging.current)}</p>
         </div>
-        <div className="bg-emerald-50/80 backdrop-blur-md p-5 rounded-3xl border border-emerald-100 shadow-sm">
-          <p className="text-xs font-bold text-emerald-600 uppercase tracking-wider mb-1">Collected (This Month)</p>
-          <p className="text-2xl font-black text-emerald-700">KSh {collectedThisMonth.toLocaleString()}</p>
+        <div className="bg-emerald-50/80 p-5 rounded-3xl border border-emerald-100 shadow-sm">
+          <p className="text-xs font-bold text-emerald-600 uppercase tracking-wider mb-1">Collected (this month)</p>
+          <p className="text-2xl font-black text-emerald-700">{k(collected._sum.amount ?? 0)}</p>
         </div>
-        <form action={createInvoice} className="h-full">
-          <button type="submit" className="w-full bg-primary-900 hover:bg-primary-800 transition-colors p-5 rounded-3xl shadow-sm shadow-primary-900/20 flex flex-col items-center justify-center gap-2 text-white group h-full">
-            <Plus className="w-6 h-6 group-hover:scale-110 transition-transform" />
-            <span className="font-bold text-sm">New Invoice</span>
-          </button>
-        </form>
+        <Link href="/dashboard/finance/student-billing/billing" className="w-full bg-primary-900 hover:bg-primary-800 p-5 rounded-3xl shadow-sm flex flex-col items-center justify-center gap-2 text-white">
+          <Plus className="w-6 h-6" />
+          <span className="font-bold text-sm">Bill students</span>
+          <span className="text-xs text-primary-200">Invoices are raised in Student Billing</span>
+        </Link>
       </div>
 
-      {/* Main Table */}
-      <div className="bg-white/80 backdrop-blur-lg rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col min-h-[400px]">
-        
-        {/* Toolbar */}
-        <div className="p-5 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row justify-between gap-4">
+      <div className="bg-white/80 rounded-3xl border border-slate-200/80 shadow-sm p-5">
+        <h3 className="font-black text-slate-800 mb-3">Aging of open balances</h3>
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
+          {[["Not yet due", aging.current], ["1-30 days", aging.d30], ["31-60 days", aging.d60], ["61-90 days", aging.d90], ["Over 90 days", aging.over90]].map(([l, v]) => (
+            <div key={l as string} className="bg-slate-50 rounded-xl p-3"><p className="text-xs font-bold text-slate-500">{l}</p><p className="font-black text-slate-800">{k(v as number)}</p></div>
+          ))}
+        </div>
+        <p className="text-xs text-slate-500 mt-3">
+          Fees Receivable in the general ledger: <strong>{k(ledgerBalance)}</strong>
+          {Math.abs(ledgerBalance - outstanding) >= 1 && " (differs from open invoices: receipts not matched to invoices, overpayments, or documents not yet posted to the ledger)."}
+        </p>
+      </div>
+
+      <div className="bg-white/80 rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col min-h-[400px]">
+        <form className="p-5 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row gap-3">
           <div className="relative w-full sm:w-80">
             <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input 
-              type="text" 
-              placeholder="Search by customer or invoice..." 
-              className="w-full pl-11 pr-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900 font-medium shadow-sm transition-all"
-            />
+            <input name="q" defaultValue={q} placeholder="Student, admission no. or invoice no." className="w-full pl-11 pr-4 py-3 bg-white border border-slate-200 rounded-xl text-sm" />
           </div>
-          <div className="flex gap-2">
-            <button className="flex items-center justify-center gap-2 px-4 py-3 bg-white border border-slate-200 text-slate-600 rounded-xl font-bold text-sm hover:bg-slate-50 transition-all shadow-sm">
-              <Filter className="w-4 h-4 text-slate-400" />
-              Filter
-            </button>
-            <button className="flex items-center justify-center gap-2 px-4 py-3 bg-white border border-slate-200 text-slate-600 rounded-xl font-bold text-sm hover:bg-slate-50 transition-all shadow-sm">
-              <Send className="w-4 h-4 text-slate-400" />
-              Send Reminders
-            </button>
-          </div>
-        </div>
-
-        {/* Content Area */}
+          <select name="status" defaultValue={status} className="px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600">
+            <option value="OPEN">Open</option>
+            <option value="OVERDUE">Overdue</option>
+            <option value="PAID">Paid</option>
+            <option value="CANCELLED">Cancelled</option>
+            <option value="ALL">All</option>
+          </select>
+          <button className="px-4 py-3 bg-primary-900 text-white rounded-xl text-sm font-bold">Filter</button>
+        </form>
         <div className="flex-1 overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead className="bg-primary-900 text-[11px] uppercase tracking-wider text-white font-black">
               <tr>
                 <th className="p-4 pl-6">Invoice No.</th>
-                <th className="p-4">Customer</th>
+                <th className="p-4">Student</th>
                 <th className="p-4">Dates</th>
-                <th className="p-4 text-right">Amount (KSh)</th>
+                <th className="p-4 text-right">Total</th>
+                <th className="p-4 text-right">Balance</th>
                 <th className="p-4 text-center">Status</th>
-                <th className="p-4 text-right"></th>
               </tr>
             </thead>
             <tbody className="text-sm font-medium text-slate-700 divide-y divide-slate-100/80">
               {invoices.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500">
-                    No invoices found. Create one to get started.
-                  </td>
-                </tr>
-              ) : (
-                invoices.map((inv, i) => (
-                  <tr key={i} className="hover:bg-slate-50/50 transition-colors group cursor-pointer">
-                    <td className="p-4 pl-6">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary-900 flex items-center justify-center">
-                          <FileText className="w-4 h-4" />
-                        </div>
-                        <span className="font-bold text-slate-800">{inv.id}</span>
-                      </div>
-                    </td>
-                    <td className="p-4 font-bold text-slate-700">{inv.customer}</td>
-                    <td className="p-4">
-                      <div className="text-slate-800">{inv.date}</div>
-                      <div className="text-xs text-slate-400 font-medium">Due: {inv.dueDate}</div>
-                    </td>
-                    <td className="p-4 text-right font-black text-slate-800">
-                      {inv.amount.toLocaleString()}
-                    </td>
+                <tr><td colSpan={6} className="p-8 text-center text-slate-500">No invoices match.</td></tr>
+              ) : invoices.map((inv) => {
+                const overdue = inv.balanceDue > 0 && inv.dueDate < now && (inv.status === "UNPAID" || inv.status === "PARTIALLY_PAID");
+                const label = overdue ? "Overdue" : inv.status === "PARTIALLY_PAID" ? "Partial" : inv.status.charAt(0) + inv.status.slice(1).toLowerCase();
+                return (
+                  <tr key={inv.id} className="hover:bg-slate-50/50">
+                    <td className="p-4 pl-6"><div className="flex items-center gap-3"><FileText className="w-4 h-4 text-primary-900" /><span className="font-bold text-slate-800">{inv.invoiceNumber}</span></div></td>
+                    <td className="p-4"><div className="font-bold">{inv.student.firstName} {inv.student.lastName}</div><div className="text-xs text-slate-400">{inv.student.admissionNumber}</div></td>
+                    <td className="p-4"><div>{inv.issueDate.toLocaleDateString("en-KE")}</div><div className="text-xs text-slate-400">Due {inv.dueDate.toLocaleDateString("en-KE")}</div></td>
+                    <td className="p-4 text-right">{inv.totalAmount.toLocaleString()}</td>
+                    <td className="p-4 text-right font-black text-slate-800">{inv.balanceDue.toLocaleString()}</td>
                     <td className="p-4 text-center">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-black uppercase tracking-wider ${
-                        inv.status === 'Paid' ? 'bg-green-50 text-green-700' : 
-                        inv.status === 'Open' ? 'bg-amber-50 text-amber-700' :
-                        inv.status === 'Overdue' ? 'bg-rose-50 text-rose-700' :
-                        inv.status === 'Partial' ? 'bg-blue-50 text-blue-700' :
-                        'bg-slate-100 text-slate-600'
-                      }`}>
-                        {inv.status}
-                      </span>
-                    </td>
-                    <td className="p-4 text-right">
-                      <button className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-md transition-colors opacity-0 group-hover:opacity-100">
-                        <MoreHorizontal className="w-5 h-5" />
-                      </button>
+                      <span className={`inline-flex px-2.5 py-1 rounded-md text-[11px] font-black uppercase ${overdue ? "bg-rose-50 text-rose-700" : inv.status === "PAID" ? "bg-green-50 text-green-700" : inv.status === "PARTIALLY_PAID" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>{label}</span>
                     </td>
                   </tr>
-                ))
-              )}
+                );
+              })}
             </tbody>
           </table>
+        </div>
+        <div className="p-4 border-t border-slate-100 flex items-center justify-between text-sm text-slate-500">
+          <span>{count.toLocaleString()} invoices · page {page} of {pages}</span>
+          <div className="flex gap-1">
+            {page > 1 ? <Link href={link({ page: page - 1 })} className="px-3 py-1 border border-slate-200 bg-white rounded">Prev</Link> : <span className="px-3 py-1 border border-slate-200 rounded opacity-50">Prev</span>}
+            {page < pages ? <Link href={link({ page: page + 1 })} className="px-3 py-1 border border-slate-200 bg-white rounded">Next</Link> : <span className="px-3 py-1 border border-slate-200 rounded opacity-50">Next</span>}
+          </div>
         </div>
       </div>
     </div>

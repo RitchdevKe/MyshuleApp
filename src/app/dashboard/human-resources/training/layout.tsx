@@ -4,16 +4,17 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { GraduationCap, FileCheck, Plus, Award } from "lucide-react";
-import { getTrainingLayoutStats } from "@/app/actions/hr";
+import { getTrainingLayoutStats } from "@/app/actions/hr/training";
+import { TRAINING_CHANGED } from "./_lib/shared";
 
 export default function TrainingLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
     { label: "Active Programs", value: "...", sub: "Currently running", color: "from-primary-800 to-primary-900" },
-    { label: "Enrolled", value: "...", sub: "Staff learning", color: "from-emerald-600 to-teal-700" },
+    { label: "Enrolled", value: "...", sub: "Approved in open programmes", color: "from-emerald-600 to-teal-700" },
     { label: "Pending Requests", value: "...", sub: "Awaiting approval", color: "from-amber-500 to-orange-600" },
-    { label: "Certifications", value: "...", sub: "Earned to date", color: "from-indigo-600 to-violet-700" },
+    { label: "Certifications", value: "...", sub: "Valid (not expired)", color: "from-indigo-600 to-violet-700" },
   ]);
 
   useEffect(() => {
@@ -22,15 +23,17 @@ export default function TrainingLayout({ children }: { children: React.ReactNode
         const data = await getTrainingLayoutStats();
         setStats([
           { label: "Active Programs", value: data.activePrograms.toString(), sub: "Currently running", color: "from-primary-800 to-primary-900" },
-          { label: "Enrolled", value: data.totalEnrolled.toString(), sub: "Staff learning", color: "from-emerald-600 to-teal-700" },
+          { label: "Enrolled", value: data.totalEnrolled.toString(), sub: "Approved in open programmes", color: "from-emerald-600 to-teal-700" },
           { label: "Pending Requests", value: data.pendingRequests.toString(), sub: "Awaiting approval", color: "from-amber-500 to-orange-600" },
-          { label: "Certifications", value: data.certificationsEarned.toString(), sub: "Earned to date", color: "from-indigo-600 to-violet-700" },
+          { label: "Certifications", value: data.certificationsEarned.toString(), sub: "Valid (not expired)", color: "from-indigo-600 to-violet-700" },
         ]);
       } catch (err) {
         console.error(err);
       }
     }
     loadStats();
+    window.addEventListener(TRAINING_CHANGED, loadStats);
+    return () => window.removeEventListener(TRAINING_CHANGED, loadStats);
   }, []);
 
   const tabs = [

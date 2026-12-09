@@ -1,123 +1,83 @@
 import React from "react";
-import { Plus, MoreHorizontal, Sparkles } from "lucide-react";
+import Link from "next/link";
+import prisma from "@/lib/prisma";
+import { getActor, userNames } from "@/lib/ownership";
+import { trialBalance } from "@/lib/ledger";
+import { getUnpostedCounts } from "../../accounting/general-ledger/actions";
+import { money } from "../_lib/ui";
 
-const mockData = [
-  {
-    "id": "1001",
-    "col1": "Data A",
-    "col2": "Data B",
-    "col3": "Data C",
-    "col4": "Data D",
-    "status": "Paid"
-  },
-  {
-    "id": "1002",
-    "col1": "Data X",
-    "col2": "Data Y",
-    "col3": "Data Z",
-    "col4": "Data W",
-    "status": "Pending"
-  },
-  {
-    "id": "1003",
-    "col1": "Data M",
-    "col2": "Data N",
-    "col3": "Data O",
-    "col4": "Data P",
-    "status": "Overdue"
-  },
-  {
-    "id": "1004",
-    "col1": "Data Q",
-    "col2": "Data R",
-    "col3": "Data S",
-    "col4": "Data T",
-    "status": "Draft"
-  }
-];
+export const dynamic = "force-dynamic";
+const FINANCE_ENTITIES = ["JournalEntry", "ChartOfAccount", "FinancialYear", "Invoice", "Payment", "Refund", "PurchaseOrder", "Asset", "BankAccount", "PettyCashTransaction", "CustomReport"];
 
-export default function CompliancePage() {
+/** Ledger integrity checks and the finance audit trail. */
+export default async function CompliancePage() {
+  const { tenantId } = await getActor();
+  const [tb, unbalanced, emptyEntries, noOwner, unposted, closedYears, logs] = await Promise.all([
+    trialBalance(prisma, tenantId),
+    prisma.$queryRaw<{ entryNumber: string; dr: number; cr: number }[]>`
+      SELECT e."entryNumber", COALESCE(SUM(l.debit),0)::float AS dr, COALESCE(SUM(l.credit),0)::float AS cr
+      FROM "JournalEntry" e JOIN "JournalLine" l ON l."journalEntryId" = e.id
+      WHERE e."tenantId" = ${tenantId} AND e.status = 'POSTED'
+      GROUP BY e.id, e."entryNumber" HAVING ABS(SUM(l.debit) - SUM(l.credit)) > 0.005 LIMIT 20`,
+    prisma.journalEntry.count({ where: { tenantId, lines: { none: {} } } }),
+    prisma.journalEntry.count({ where: { tenantId, createdById: null } }),
+    getUnpostedCounts(),
+    prisma.financialYear.findMany({ where: { tenantId, isClosed: true }, select: { name: true, _count: { select: { journalEntries: true } } } }),
+    prisma.auditLog.findMany({ where: { tenantId, entityName: { in: FINANCE_ENTITIES } }, orderBy: { createdAt: "desc" }, take: 30 }),
+  ]);
+  const names = await userNames(tenantId, logs.map((l) => l.userId));
+  const unpostedTotal = unposted.invoices + unposted.payments + unposted.refunds;
+  const checks = [
+    { ok: tb.balanced, label: "Trial balance balances", detail: `Debits ${money(tb.totalDebit)} / credits ${money(tb.totalCredit)}` },
+    { ok: unbalanced.length === 0, label: "Every posted entry balances", detail: unbalanced.length ? `Unbalanced: ${unbalanced.map((u) => u.entryNumber).join(", ")}` : "No unbalanced entries" },
+    { ok: unpostedTotal === 0, label: "All fee documents are in the ledger", detail: unpostedTotal ? `${unposted.invoices} invoices, ${unposted.payments} receipts, ${unposted.refunds} refunds not posted` : "Nothing waiting", link: unpostedTotal ? "/dashboard/finance/accounting/general-ledger" : undefined },
+    { ok: emptyEntries === 0, label: "No journal entries without lines", detail: emptyEntries ? `${emptyEntries} entries have no lines (legacy imports)` : "None" },
+    { ok: noOwner === 0, label: "Every entry records who posted it", detail: noOwner ? `${noOwner} entries have no poster recorded (legacy)` : "All traceable" },
+  ];
   return (
-    <div className="bg-white border-t-4 border-t-primary-900 border-l border-r border-b border-slate-200 rounded-xl shadow-md overflow-hidden flex flex-col min-h-[400px]">
-      
-      {/* Table Toolbar */}
-      <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50/50">
+    <div className="space-y-8">
+      <div className="flex justify-between items-center print:hidden">
         <div>
-          <h2 className="text-lg font-bold text-slate-800">Compliance & Audit</h2>
-        </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          <button className="flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-primary-900 rounded-lg hover:bg-primary-800 transition-colors shadow-sm"><Plus className="w-4 h-4" />Upload Document</button>
+          <h2 className="text-xl font-black text-slate-800">Compliance &amp; Audit</h2>
+          <p className="text-sm text-slate-500 mt-1">Ledger integrity checks and the latest finance changes from the audit log.</p>
         </div>
       </div>
-
-      {/* Content Area */}
-      <div className="flex-1 overflow-x-auto">
-        <table className="w-full text-left text-sm text-slate-600">
-          <thead className="bg-primary-900 text-xs uppercase font-bold text-white border-b border-primary-900">
-            <tr>
-              <th className="px-6 py-4">Requirement</th>
-              <th className="px-6 py-4">Due Date</th>
-              <th className="px-6 py-4">Filing Status</th>
-              <th className="px-6 py-4">Auditor</th>
-              <th className="px-6 py-4 text-right">Actions</th>
-            </tr>
-          </thead>
+      <div className="rounded-3xl border border-slate-200 overflow-hidden">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-primary-900 text-white text-xs uppercase"><tr><th className="px-6 py-3">Check</th><th className="px-6 py-3">Result</th><th className="px-6 py-3">Details</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {mockData.map((row, i) => (
-              <tr key={i} className="hover:bg-primary-50/50 border-l-2 border-transparent hover:border-l-primary-500 transition-colors transition-colors group">
-                <td className="px-6 py-4 font-bold text-slate-800">{row.id}</td>
-                <td className="px-6 py-4 font-medium">{row.col1}</td>
-                <td className="px-6 py-4">{row.col2}</td>
-                <td className="px-6 py-4 text-slate-500">{row.col3}</td>
-                
-                {/* Dynamically handle Status Badge vs Normal Column based on pageDef.cols length */}
-                {false ? (
-                  <>
-                    <td className="px-6 py-4 text-slate-500">{row.col4}</td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold
-                        ${row.status === 'Paid' ? 'bg-green-50 text-green-700' : 
-                          row.status === 'Pending' ? 'bg-orange-50 text-orange-700' :
-                          row.status === 'Overdue' ? 'bg-red-50 text-red-700' :
-                          'bg-slate-100 text-slate-700'}
-                      `}>
-                        {row.status}
-                      </span>
-                    </td>
-                  </>
-                ) : (
-                  <td className="px-6 py-4">
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold
-                      ${row.status === 'Paid' ? 'bg-green-50 text-green-700' : 
-                        row.status === 'Pending' ? 'bg-orange-50 text-orange-700' :
-                        row.status === 'Overdue' ? 'bg-red-50 text-red-700' :
-                        'bg-slate-100 text-slate-700'}
-                    `}>
-                      {row.status}
-                    </span>
-                  </td>
-                )}
-
-                <td className="px-6 py-4 text-right">
-                  <button className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-md transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100">
-                    <MoreHorizontal className="w-5 h-5" />
-                  </button>
-                </td>
+            {checks.map((c) => (
+              <tr key={c.label}>
+                <td className="px-6 py-3 font-semibold">{c.label}</td>
+                <td className="px-6 py-3"><span className={`px-2 py-1 rounded text-xs font-black ${c.ok ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{c.ok ? "PASS" : "ATTENTION"}</span></td>
+                <td className="px-6 py-3 text-slate-600">{c.detail}{c.link && <> · <Link href={c.link} className="text-primary-700 font-bold underline">Fix</Link></>}</td>
+              </tr>
+            ))}
+            <tr>
+              <td className="px-6 py-3 font-semibold">Closed financial years</td>
+              <td className="px-6 py-3 text-xs">{closedYears.length}</td>
+              <td className="px-6 py-3 text-slate-600">{closedYears.length ? closedYears.map((y) => `${y.name} (${y._count.journalEntries} entries)`).join(", ") : "No year is closed yet"}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div className="rounded-3xl border border-slate-200 overflow-hidden">
+        <div className="p-4 bg-slate-50 font-black text-slate-800">Recent finance activity</div>
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs uppercase text-slate-500"><tr><th className="px-6 py-2">When</th><th className="px-6 py-2">Who</th><th className="px-6 py-2">Action</th><th className="px-6 py-2">Record</th><th className="px-6 py-2">Details</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {logs.length === 0 ? <tr><td colSpan={5} className="px-6 py-8 text-center text-slate-500">No finance changes recorded yet.</td></tr> : logs.map((l) => (
+              <tr key={l.id}>
+                <td className="px-6 py-2 whitespace-nowrap text-xs">{l.createdAt.toLocaleString("en-KE")}</td>
+                <td className="px-6 py-2 text-xs">{names.get(l.userId) ?? "Unknown"}</td>
+                <td className="px-6 py-2 text-xs font-bold">{l.action}</td>
+                <td className="px-6 py-2 text-xs">{l.entityName}</td>
+                <td className="px-6 py-2 text-xs text-slate-500 max-w-md truncate">{l.details ? JSON.stringify(l.details) : ""}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      
-      {/* Footer */}
-      <div className="p-4 border-t border-slate-200 flex items-center justify-between text-sm text-slate-500 bg-slate-50/50 mt-auto">
-        <span>Showing 4 records</span>
-        <div className="flex gap-1">
-          <button className="px-3 py-1 border border-slate-200 bg-white rounded hover:bg-slate-50 disabled:opacity-50" disabled>Prev</button>
-          <button className="px-3 py-1 border border-slate-200 bg-white rounded hover:bg-slate-50 disabled:opacity-50" disabled>Next</button>
-        </div>
-      </div>
-
     </div>
   );
 }

@@ -3,7 +3,8 @@
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { requireTenantId } from "@/lib/tenant";
-import { getSession } from "@/lib/auth";
+import { audit, getActor } from "@/lib/ownership";
+import { receivePayment, userMessage } from "@/app/dashboard/finance/collections/_lib/money";
 
 const ACCOUNT_PATHS = ["/dashboard/settings/finance/accounts", "/dashboard/settings/integrations/payment-gateways"];
 const FEE_PATHS = ["/dashboard/settings/finance/fee-structures", "/dashboard/finance/fees-billing/fee-structures"];
@@ -246,6 +247,12 @@ export async function deleteFeeStructure(id: string) {
   }
 }
 
+/**
+ * Records a payment against an invoice (used by Registration > Parents > Finance).
+ * Shares the Collections money engine: Payment row(s) + invoice update + ledger journal in one
+ * transaction, receipt numbers unique per school, and any amount above the invoice balance is
+ * kept as unallocated credit instead of being rejected or lost.
+ */
 export async function recordPayment(data: {
   invoiceId: string;
   amount: number;
@@ -254,54 +261,34 @@ export async function recordPayment(data: {
   notes?: string;
 }) {
   try {
-    const tenantId = await requireTenantId();
-    const amount = Math.round(Number(data.amount) * 100) / 100;
-    if (!Number.isFinite(amount) || amount <= 0) return { success: false, error: "Enter an amount greater than zero." };
-    if (!["CASH", "BANK_TRANSFER", "MOBILE_MONEY", "CREDIT_CARD", "CHEQUE"].includes(data.paymentMethod)) {
-      return { success: false, error: "Select a payment method." };
-    }
-    const session = await getSession();
-    if (!session?.userId) return { success: false, error: "Sign in again to record payments." };
-
-    const result = await prisma.$transaction(async tx => {
-      const invoice = await tx.invoice.findFirst({ where: { id: data.invoiceId, tenantId } });
-      if (!invoice) return { error: "Invoice not found." };
-      if (invoice.status === "CANCELLED" || invoice.status === "DRAFT") return { error: "This invoice isn't open for payments." };
-      if (amount > invoice.balanceDue + 0.005) return { error: `That's more than the balance due (KES ${invoice.balanceDue.toLocaleString("en-KE")}).` };
-
-      const amountPaid = Math.round((invoice.amountPaid + amount) * 100) / 100;
-      const balanceDue = Math.max(0, Math.round((invoice.totalAmount - amountPaid) * 100) / 100);
-      const payment = await tx.payment.create({
-        data: {
-          tenantId,
-          invoiceId: invoice.id,
-          studentId: invoice.studentId,
-          amount,
-          paymentMethod: data.paymentMethod,
-          referenceNumber: str(data.referenceNumber) || null,
-          notes: str(data.notes) || null,
-          recordedById: session.userId,
-          receiptNumber: `REC-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        },
-      });
-      await tx.invoice.update({
-        where: { id: invoice.id },
-        data: { amountPaid, balanceDue, status: balanceDue <= 0 ? "PAID" : "PARTIALLY_PAID" },
-      });
-      return { payment, amountPaid, balanceDue };
-    }, { maxWait: 15000, timeout: 30000 });
-
-    if ("error" in result) return { success: false, error: result.error };
+    const actor = await getActor();
+    if (!data?.invoiceId) return { success: false, error: "Select an invoice." };
+    const res = await receivePayment(actor, {
+      invoiceId: data.invoiceId,
+      amount: Number(data.amount),
+      paymentMethod: data.paymentMethod,
+      referenceNumber: data.referenceNumber,
+      notes: data.notes,
+      // The parents' finance form has no reference field yet; the reference is still checked for duplicates when given.
+      referenceOptional: true,
+    });
+    const alloc = res.allocations.find((a) => a.invoiceId === data.invoiceId);
+    const inv = alloc ?? (await prisma.invoice.findFirst({ where: { id: data.invoiceId, tenantId: actor.tenantId }, select: { amountPaid: true, balanceDue: true } }));
+    await audit(actor, "CREATE", "Payment", res.paymentIds[0], {
+      receiptNumber: res.receiptNumber, amount: Number(data.amount), method: data.paymentMethod, invoiceId: data.invoiceId, credit: res.credit,
+    });
     revalidatePath("/dashboard/registration/parents/finance");
+    revalidatePath("/dashboard/finance/collections/payments-receipts");
+    revalidatePath("/dashboard/finance/collections/debt-collection");
     return {
       success: true,
-      paymentId: result.payment.id,
-      receiptNumber: result.payment.receiptNumber,
-      amountPaid: result.amountPaid,
-      balanceDue: result.balanceDue,
+      paymentId: res.paymentIds[0],
+      receiptNumber: res.receiptNumber,
+      amountPaid: inv?.amountPaid ?? 0,
+      balanceDue: inv?.balanceDue ?? 0,
+      credit: res.credit,
     };
   } catch (error) {
-    console.error("recordPayment error:", error);
-    return { success: false, error: "Failed to record the payment." };
+    return { success: false, error: userMessage(error, "Failed to record the payment.") };
   }
 }

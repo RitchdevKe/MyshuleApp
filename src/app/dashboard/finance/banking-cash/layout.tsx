@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Landmark, GitCompareArrows, Coins, TrendingUp, Plus } from "lucide-react";
+import { Landmark, GitCompareArrows, Coins, TrendingUp, Wallet } from "lucide-react";
 
 export default function BankingCashLayout({
   children,
@@ -17,6 +17,7 @@ export default function BankingCashLayout({
     { id: "bank-reconciliation", label: "Bank Reconciliation", icon: GitCompareArrows },
     { id: "petty-cash", label: "Petty Cash", icon: Coins },
     { id: "cash-flow", label: "Cash Flow", icon: TrendingUp },
+    { id: "cash-management", label: "Cash Position", icon: Wallet },
   ];
 
   return (
@@ -31,12 +32,6 @@ export default function BankingCashLayout({
           <p className="text-sm text-primary-100 font-medium mt-1">
             Manage bank accounts, reconciliations, petty cash, and monitor cash flow.
           </p>
-        </div>
-        
-        <div className="flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-secondary-500 rounded-xl hover:bg-secondary-600 transition-colors shadow-md shadow-secondary-500/20">
-            <Plus className="w-4 h-4" /> Record Transfer
-          </button>
         </div>
       </div>
 

@@ -4,7 +4,8 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LineChart, Target, MessageCircle, Plus } from "lucide-react";
-import { getPerformanceLayoutStats } from "@/app/actions/hr";
+import { getPerformanceLayoutStats } from "@/app/actions/hr/performance";
+import { PERFORMANCE_CHANGED_EVENT } from "./_lib/shared";
 
 export default function PerformanceLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -21,16 +22,18 @@ export default function PerformanceLayout({ children }: { children: React.ReactN
       try {
         const data = await getPerformanceLayoutStats();
         setStats([
-          { label: "Active Appraisals", value: data.activeAppraisals.toString(), sub: "In progress", color: "from-primary-800 to-primary-900" },
-          { label: "Goals Met", value: data.goalsMet.toString() + "%", sub: "Completion rate", color: "from-emerald-600 to-teal-700" },
-          { label: "Feedback Given", value: data.feedbackSessions.toString(), sub: "This quarter", color: "from-amber-500 to-orange-600" },
-          { label: "Needs Review", value: data.needsReview.toString(), sub: "Pending action", color: "from-indigo-600 to-violet-700" },
+          { label: "Active Appraisals", value: data.activeAppraisals.toString(), sub: "Draft or submitted", color: "from-primary-800 to-primary-900" },
+          { label: "Goals Met", value: data.goalsMetPct.toString() + "%", sub: `${data.completedGoals} of ${data.totalGoals} completed`, color: "from-emerald-600 to-teal-700" },
+          { label: "Feedback Given", value: data.feedbackThisQuarter.toString(), sub: "This quarter", color: "from-amber-500 to-orange-600" },
+          { label: "Needs Review", value: data.needsReview.toString(), sub: "Submitted appraisals", color: "from-indigo-600 to-violet-700" },
         ]);
       } catch (err) {
         console.error(err);
       }
     }
     loadStats();
+    window.addEventListener(PERFORMANCE_CHANGED_EVENT, loadStats);
+    return () => window.removeEventListener(PERFORMANCE_CHANGED_EVENT, loadStats);
   }, []);
 
   const tabs = [

@@ -1,133 +1,116 @@
 "use server";
 
-import prisma from '@/lib/prisma';
-import { revalidatePath } from 'next/cache';
-import { requireTenantId } from "@/lib/tenant";
+import prisma from "@/lib/prisma";
+import { getActor, stampCreate, stampUpdate, audit, userNames } from "@/lib/ownership";
+import { UserError, fail, activeStaffOptions, staffInTenant, staffName } from "../_lib/server";
+import { FEEDBACK_CATEGORIES, type FeedbackRow, type ActionResult, type StaffOption } from "../_lib/shared";
 
-export async function getStaffMembers() {
+const include = {
+  sender: { select: { firstName: true, lastName: true } },
+  recipient: { select: { firstName: true, lastName: true } },
+} as const;
+
+type Loaded = {
+  id: string;
+  senderId: string;
+  recipientId: string;
+  category: string;
+  content: string;
+  likes: number;
+  createdAt: Date;
+  createdById: string | null;
+  sender: { firstName: string; lastName: string };
+  recipient: { firstName: string; lastName: string };
+};
+
+function toRow(f: Loaded, names: Map<string, string>): FeedbackRow {
+  return {
+    id: f.id,
+    recipientId: f.recipientId,
+    recipientName: staffName(f.recipient),
+    senderId: f.senderId,
+    senderName: staffName(f.sender),
+    type: f.category,
+    date: f.createdAt.toISOString(),
+    content: f.content,
+    likes: f.likes,
+    addedBy: (f.createdById && names.get(f.createdById)) || "",
+  };
+}
+
+async function loadRow(tenantId: string, id: string) {
+  const f = await prisma.feedback.findFirst({ where: { id, tenantId }, include });
+  if (!f) return undefined;
+  return toRow(f, await userNames(tenantId, [f.createdById]));
+}
+
+/** Feedback list, staff options, and the signed-in user's own Staff id (default sender). */
+export async function getFeedbackData(): Promise<{ feedbacks: FeedbackRow[]; staff: StaffOption[]; mySenderId: string }> {
+  const { tenantId, userId } = await getActor();
   try {
-    const staff = await prisma.staff.findMany({
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        jobTitle: true,
-        department: true
-      },
-      orderBy: {
-        firstName: 'asc'
-      }
-    });
-    
-    return staff.map(s => ({
-      id: s.id,
-      name: `${s.firstName} ${s.lastName}`,
-      role: s.jobTitle,
-      department: s.department
-    }));
+    const [rows, staff, me] = await Promise.all([
+      prisma.feedback.findMany({ where: { tenantId }, include, orderBy: { createdAt: "desc" } }),
+      activeStaffOptions(tenantId),
+      prisma.staff.findFirst({ where: { tenantId, userId }, select: { id: true } }),
+    ]);
+    const names = await userNames(tenantId, rows.map((r) => r.createdById));
+    return { feedbacks: rows.map((r) => toRow(r, names)), staff, mySenderId: me?.id ?? "" };
   } catch (error) {
-    console.error("Error fetching staff:", error);
-    return [];
+    console.error("performance: load feedback failed", error);
+    return { feedbacks: [], staff: [], mySenderId: "" };
   }
 }
 
-export async function getFeedbacks() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  try {
-    const feedbacks = await prisma.feedback.findMany({
-      where: { tenantId: DEFAULT_TENANT_ID },
-      include: {
-        sender: true,
-        recipient: true
-      },
-      orderBy: {
-        createdAt: 'desc'
-      }
-    });
+export type FeedbackInput = { id?: string; senderId: string; recipientId: string; category: string; content: string };
 
-    return feedbacks.map(fb => ({
-      id: fb.id,
-      recipientId: fb.recipientId,
-      recipientName: fb.recipient ? `${fb.recipient.firstName} ${fb.recipient.lastName}` : "Unknown",
-      senderId: fb.senderId,
-      senderName: fb.sender ? `${fb.sender.firstName} ${fb.sender.lastName}` : "Unknown",
-      type: fb.category,
-      date: fb.createdAt.toISOString(),
-      content: fb.content,
-      likes: fb.likes,
-    }));
-  } catch (error) {
-    console.error("Error fetching feedbacks:", error);
-    return [];
+export async function saveFeedback(input: FeedbackInput): Promise<ActionResult<FeedbackRow>> {
+  const actor = await getActor();
+  try {
+    const { tenantId } = actor;
+    const sender = await staffInTenant(tenantId, input.senderId, "sender", !input.id);
+    const recipient = await staffInTenant(tenantId, input.recipientId, "recipient", !input.id);
+    if (sender.id === recipient.id) throw new UserError("Sender and recipient must be different people.");
+    if (!FEEDBACK_CATEGORIES.includes(input.category as (typeof FEEDBACK_CATEGORIES)[number])) throw new UserError("Choose a category.");
+    const content = (input.content ?? "").trim();
+    if (content.length < 5) throw new UserError("Write the feedback message (at least 5 characters).");
+    if (content.length > 2000) throw new UserError("Feedback is too long (max 2000 characters).");
+    const fields = { senderId: sender.id, recipientId: recipient.id, category: input.category, content };
+
+    if (input.id) {
+      const res = await prisma.feedback.updateMany({ where: { id: input.id, tenantId }, data: { ...fields, ...stampUpdate(actor) } });
+      if (res.count === 0) throw new UserError("Feedback not found.");
+      await audit(actor, "UPDATE", "Feedback", input.id, { recipientId: recipient.id, category: input.category });
+      return { ok: true, row: await loadRow(tenantId, input.id), message: "Feedback updated." };
+    }
+    const created = await prisma.feedback.create({ data: { tenantId, ...stampCreate(actor), ...fields } });
+    await audit(actor, "CREATE", "Feedback", created.id, { from: staffName(sender), to: staffName(recipient), category: input.category });
+    return { ok: true, row: await loadRow(tenantId, created.id), message: `Feedback sent to ${staffName(recipient)}.` };
+  } catch (e) {
+    return fail(e, "save the feedback");
   }
 }
 
-export async function createFeedback(data: { recipientId: string, senderId: string, category: string, content: string }) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+export async function deleteFeedback(id: string): Promise<ActionResult> {
+  const actor = await getActor();
   try {
-    await prisma.feedback.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        recipientId: data.recipientId,
-        senderId: data.senderId,
-        category: data.category,
-        content: data.content,
-      }
-    });
-    revalidatePath('/dashboard/human-resources/performance/feedback');
-    return { success: true };
-  } catch (error) {
-    console.error("Error creating feedback:", error);
-    return { success: false, error: "Failed to create feedback" };
+    const f = await prisma.feedback.findFirst({ where: { id, tenantId: actor.tenantId }, select: { recipientId: true, category: true } });
+    if (!f) throw new UserError("Feedback not found.");
+    await prisma.feedback.deleteMany({ where: { id, tenantId: actor.tenantId } });
+    await audit(actor, "DELETE", "Feedback", id, f);
+    return { ok: true, message: "Feedback deleted." };
+  } catch (e) {
+    return fail(e, "delete the feedback");
   }
 }
 
-export async function updateFeedback(id: string, data: { recipientId: string, senderId: string, category: string, content: string }) {
+export async function likeFeedback(id: string): Promise<ActionResult> {
+  const actor = await getActor();
   try {
-    await prisma.feedback.update({
-      where: { id },
-      data: {
-        recipientId: data.recipientId,
-        senderId: data.senderId,
-        category: data.category,
-        content: data.content,
-      }
-    });
-    revalidatePath('/dashboard/human-resources/performance/feedback');
-    return { success: true };
-  } catch (error) {
-    console.error("Error updating feedback:", error);
-    return { success: false, error: "Failed to update feedback" };
-  }
-}
-
-export async function deleteFeedback(id: string) {
-  try {
-    await prisma.feedback.delete({
-      where: { id }
-    });
-    revalidatePath('/dashboard/human-resources/performance/feedback');
-    return { success: true };
-  } catch (error) {
-    console.error("Error deleting feedback:", error);
-    return { success: false, error: "Failed to delete feedback" };
-  }
-}
-
-export async function likeFeedback(id: string) {
-  try {
-    await prisma.feedback.update({
-      where: { id },
-      data: {
-        likes: {
-          increment: 1
-        }
-      }
-    });
-    revalidatePath('/dashboard/human-resources/performance/feedback');
-    return { success: true };
-  } catch (error) {
-    console.error("Error liking feedback:", error);
-    return { success: false, error: "Failed to like feedback" };
+    const res = await prisma.feedback.updateMany({ where: { id, tenantId: actor.tenantId }, data: { likes: { increment: 1 }, ...stampUpdate(actor) } });
+    if (res.count === 0) throw new UserError("Feedback not found.");
+    await audit(actor, "LIKE", "Feedback", id);
+    return { ok: true };
+  } catch (e) {
+    return fail(e, "like the feedback");
   }
 }

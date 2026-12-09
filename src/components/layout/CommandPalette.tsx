@@ -30,14 +30,14 @@ export default function CommandPalette() {
     // Pages
     { id: "p-stu", name: "Students Directory", icon: Users, section: "Pages", href: "/dashboard/registration/students" },
     { id: "p-adm", name: "Admissions", icon: FileText, section: "Pages", href: "/dashboard/registration/admissions" },
-    { id: "p-inv", name: "Invoices & Billing", icon: Calculator, section: "Pages", href: "/dashboard/finance/student-billing" },
+    { id: "p-inv", name: "Invoices & Billing", icon: Calculator, section: "Pages", href: "/dashboard/finance/fees-billing" },
     { id: "p-cal", name: "School Calendar", icon: Calendar, section: "Pages", href: "/dashboard/calendar" },
     { id: "p-ai", name: "AI Insights Consultant", icon: Terminal, section: "Pages", href: "/dashboard/ai-insights" },
     
     // Quick Actions
     { id: "q-add-stu", name: "Add New Student", icon: UserPlus, section: "Quick Actions", href: "/dashboard/registration/admissions" },
-    { id: "q-add-inv", name: "Create Invoice", icon: FilePlus, section: "Quick Actions", href: "/dashboard/finance/student-billing" },
-    { id: "q-rec-pay", name: "Record Payment", icon: Wallet, section: "Quick Actions", href: "/dashboard/finance/payments-receipts" },
+    { id: "q-add-inv", name: "Create Invoice", icon: FilePlus, section: "Quick Actions", href: "/dashboard/finance/fees-billing/billing-runs" },
+    { id: "q-rec-pay", name: "Record Payment", icon: Wallet, section: "Quick Actions", href: "/dashboard/finance/collections/payments-receipts" },
     { id: "q-lib", name: "Library Returns", icon: BookOpen, section: "Quick Actions", href: "/dashboard/operations" },
   ];
 

@@ -1,123 +1,38 @@
 import React from "react";
-import { Plus, MoreHorizontal, Sparkles } from "lucide-react";
+import { getActor } from "@/lib/ownership";
+import { monthlySummary, resolvePeriod, yearOptions } from "../_lib/reports";
+import ReportToolbar from "../_lib/ReportToolbar";
+import { Kpi, money } from "../_lib/ui";
 
-const mockData = [
-  {
-    "id": "1001",
-    "col1": "Data A",
-    "col2": "Data B",
-    "col3": "Data C",
-    "col4": "Data D",
-    "status": "Paid"
-  },
-  {
-    "id": "1002",
-    "col1": "Data X",
-    "col2": "Data Y",
-    "col3": "Data Z",
-    "col4": "Data W",
-    "status": "Pending"
-  },
-  {
-    "id": "1003",
-    "col1": "Data M",
-    "col2": "Data N",
-    "col3": "Data O",
-    "col4": "Data P",
-    "status": "Overdue"
-  },
-  {
-    "id": "1004",
-    "col1": "Data Q",
-    "col2": "Data R",
-    "col3": "Data S",
-    "col4": "Data T",
-    "status": "Draft"
-  }
-];
+export const dynamic = "force-dynamic";
 
-export default function ManagementPage() {
+export default async function ManagementReportsPage({ searchParams }: { searchParams: Promise<{ yearId?: string; from?: string; to?: string }> }) {
+  const sp = await searchParams;
+  const { tenantId } = await getActor();
+  const years = await yearOptions(tenantId);
+  const period = resolvePeriod(years, sp);
+  const rows = await monthlySummary(tenantId, period);
+  const t = rows.reduce((a, r) => ({ income: a.income + r.income, expenses: a.expenses + r.expenses, cashIn: a.cashIn + r.cashIn, cashOut: a.cashOut + r.cashOut }), { income: 0, expenses: 0, cashIn: 0, cashOut: 0 });
+  const csv: (string | number)[][] = [["Month", "Income", "Expenses", "Surplus", "Cash in", "Cash out"], ...rows.map((r) => [r.month, r.income, r.expenses, r.surplus, r.cashIn, r.cashOut])];
   return (
-    <div className="bg-white border-t-4 border-t-primary-900 border-l border-r border-b border-slate-200 rounded-xl shadow-md overflow-hidden flex flex-col min-h-[400px]">
-      
-      {/* Table Toolbar */}
-      <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50/50">
-        <div>
-          <h2 className="text-lg font-bold text-slate-800">Management Reports</h2>
-        </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          <button className="flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-primary-900 rounded-lg hover:bg-primary-800 transition-colors shadow-sm"><Plus className="w-4 h-4" />Generate Report</button>
-        </div>
+    <div className="space-y-8">
+      <ReportToolbar title="Management Report" subtitle={`Month-by-month income, expenses and cash movement, ${period.label}.`} years={years} period={period} csv={csv} csvName="management-monthly" />
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+        <Kpi label="Income" value={money(t.income)} tone="emerald" />
+        <Kpi label="Expenses" value={money(t.expenses)} tone="rose" />
+        <Kpi label="Cash received" value={money(t.cashIn)} />
+        <Kpi label="Cash paid out" value={money(t.cashOut)} />
       </div>
-
-      {/* Content Area */}
-      <div className="flex-1 overflow-x-auto">
-        <table className="w-full text-left text-sm text-slate-600">
-          <thead className="bg-primary-900 text-xs uppercase font-bold text-white border-b border-primary-900">
-            <tr>
-              <th className="px-6 py-4">Report Name</th>
-              <th className="px-6 py-4">Department</th>
-              <th className="px-6 py-4">Date Generated</th>
-              <th className="px-6 py-4">Status</th>
-              <th className="px-6 py-4 text-right">Actions</th>
-            </tr>
-          </thead>
+      <div className="rounded-3xl border border-slate-200 overflow-hidden">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-primary-900 text-white text-xs uppercase"><tr><th className="px-6 py-3">Month</th><th className="px-6 py-3 text-right">Income</th><th className="px-6 py-3 text-right">Expenses</th><th className="px-6 py-3 text-right">Surplus</th><th className="px-6 py-3 text-right">Cash in</th><th className="px-6 py-3 text-right">Cash out</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {mockData.map((row, i) => (
-              <tr key={i} className="hover:bg-primary-50/50 border-l-2 border-transparent hover:border-l-primary-500 transition-colors transition-colors group">
-                <td className="px-6 py-4 font-bold text-slate-800">{row.id}</td>
-                <td className="px-6 py-4 font-medium">{row.col1}</td>
-                <td className="px-6 py-4">{row.col2}</td>
-                <td className="px-6 py-4 text-slate-500">{row.col3}</td>
-                
-                {/* Dynamically handle Status Badge vs Normal Column based on pageDef.cols length */}
-                {false ? (
-                  <>
-                    <td className="px-6 py-4 text-slate-500">{row.col4}</td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold
-                        ${row.status === 'Paid' ? 'bg-green-50 text-green-700' : 
-                          row.status === 'Pending' ? 'bg-orange-50 text-orange-700' :
-                          row.status === 'Overdue' ? 'bg-red-50 text-red-700' :
-                          'bg-slate-100 text-slate-700'}
-                      `}>
-                        {row.status}
-                      </span>
-                    </td>
-                  </>
-                ) : (
-                  <td className="px-6 py-4">
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold
-                      ${row.status === 'Paid' ? 'bg-green-50 text-green-700' : 
-                        row.status === 'Pending' ? 'bg-orange-50 text-orange-700' :
-                        row.status === 'Overdue' ? 'bg-red-50 text-red-700' :
-                        'bg-slate-100 text-slate-700'}
-                    `}>
-                      {row.status}
-                    </span>
-                  </td>
-                )}
-
-                <td className="px-6 py-4 text-right">
-                  <button className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-md transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100">
-                    <MoreHorizontal className="w-5 h-5" />
-                  </button>
-                </td>
-              </tr>
+            {rows.length === 0 ? <tr><td colSpan={6} className="px-6 py-10 text-center text-slate-500">Nothing posted in this period.</td></tr> : rows.map((r) => (
+              <tr key={r.month}><td className="px-6 py-2 font-semibold">{r.month}</td><td className="px-6 py-2 text-right">{money(r.income)}</td><td className="px-6 py-2 text-right">{money(r.expenses)}</td><td className="px-6 py-2 text-right font-bold">{money(r.surplus)}</td><td className="px-6 py-2 text-right">{money(r.cashIn)}</td><td className="px-6 py-2 text-right">{money(r.cashOut)}</td></tr>
             ))}
           </tbody>
         </table>
       </div>
-      
-      {/* Footer */}
-      <div className="p-4 border-t border-slate-200 flex items-center justify-between text-sm text-slate-500 bg-slate-50/50 mt-auto">
-        <span>Showing 4 records</span>
-        <div className="flex gap-1">
-          <button className="px-3 py-1 border border-slate-200 bg-white rounded hover:bg-slate-50 disabled:opacity-50" disabled>Prev</button>
-          <button className="px-3 py-1 border border-slate-200 bg-white rounded hover:bg-slate-50 disabled:opacity-50" disabled>Next</button>
-        </div>
-      </div>
-
     </div>
   );
 }

@@ -14,6 +14,7 @@ export default function FilterControls({ classes }: { classes: { id: string; nam
   const [arrearsOnly, setArrearsOnly] = useState(searchParams.get("arrearsOnly") === "true");
 
   useEffect(() => {
+    if ((searchParams.get("search") || "") === searchTerm) return;
     const delayDebounceFn = setTimeout(() => {
       const params = new URLSearchParams(searchParams);
       if (searchTerm) {

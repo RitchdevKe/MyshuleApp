@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { PieChart, Building, SplitSquareHorizontal, CheckSquare, Plus } from "lucide-react";
+import { PieChart, Building, SplitSquareHorizontal, CheckSquare } from "lucide-react";
 
 export default function BudgetPlanningLayout({
   children,
@@ -31,12 +31,6 @@ export default function BudgetPlanningLayout({
           <p className="text-sm text-primary-100 font-medium mt-1">
             Set targets, monitor spending against budgets, and plan scenarios.
           </p>
-        </div>
-        
-        <div className="flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-secondary-500 rounded-xl hover:bg-secondary-600 transition-colors shadow-md shadow-secondary-500/20">
-            <Plus className="w-4 h-4" /> New Budget
-          </button>
         </div>
       </div>
 

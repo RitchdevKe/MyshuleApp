@@ -1,38 +1,19 @@
 import React from "react";
 import prisma from "@/lib/prisma";
+import { getActor } from "@/lib/ownership";
 import FinanceOverviewClient from "./FinanceOverviewClient";
-import { 
-  getSummaryData, 
-  getCashflowData, 
-  getReceivablesData, 
-  getBudgetData, 
-  getAccountsData 
-} from "./actions";
+import { loadOverview } from "./data";
 
-export default async function FinanceOverviewPage({ searchParams }: { searchParams: { year?: string, term?: string } }) {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) return <div>No tenant found</div>;
+export const dynamic = "force-dynamic";
 
-  const year = searchParams.year || "2026";
-  const term = searchParams.term || "Term 2";
-
-  const [summaryData, cashflowData, receivablesData, budgetData, accountsData] = await Promise.all([
-    getSummaryData(tenant.id, year, term),
-    getCashflowData(tenant.id, year, term),
-    getReceivablesData(tenant.id, year, term),
-    getBudgetData(tenant.id, year, term),
-    getAccountsData(tenant.id, year, term),
-  ]);
-
-  return (
-    <FinanceOverviewClient 
-      summaryData={summaryData}
-      cashflowData={cashflowData}
-      receivablesData={receivablesData}
-      budgetData={budgetData}
-      accountsData={accountsData}
-      initialYear={year}
-      initialTerm={term}
-    />
-  );
+export default async function FinanceOverviewPage({ searchParams }: { searchParams: Promise<{ year?: string; term?: string }> }) {
+  const sp = await searchParams;
+  const actor = await getActor();
+  let year = sp.year;
+  if (!year) {
+    const current = await prisma.academicYear.findFirst({ where: { tenantId: actor.tenantId, isActiveYear: true }, select: { name: true } });
+    year = current?.name ?? String(new Date().getFullYear());
+  }
+  const data = await loadOverview(actor.tenantId, year, sp.term || "all");
+  return <FinanceOverviewClient data={data} />;
 }

@@ -1,26 +1,26 @@
 import React from "react";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
+import { userNames } from "@/lib/ownership";
 import EngagementClient from "./EngagementClient";
-import { getCampaigns, getEvents, getSurveys } from "./actions";
 
-export default async function EngagementPage() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) {
-    return <div className="p-6">No tenant found. Please set up a tenant first.</div>;
-  }
+export default async function EngagementCampaignsPage() {
+  const tenantId = await requireTenantId();
 
   const [campaigns, events, surveys] = await Promise.all([
-    getCampaigns(tenant.id),
-    getEvents(tenant.id),
-    getSurveys(tenant.id)
+    prisma.engagementCampaign.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }),
+    prisma.engagementEvent.findMany({ where: { tenantId }, orderBy: { date: "asc" } }),
+    prisma.engagementSurvey.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }),
   ]);
 
+  const names = await userNames(tenantId, [...campaigns, ...events, ...surveys].map((r) => r.createdById));
+
   return (
-    <EngagementClient 
-      initialCampaigns={campaigns} 
-      initialEvents={events} 
+    <EngagementClient
+      initialCampaigns={campaigns}
+      initialEvents={events}
       initialSurveys={surveys}
-      tenantId={tenant.id} 
+      userNames={Object.fromEntries(names)}
     />
   );
 }

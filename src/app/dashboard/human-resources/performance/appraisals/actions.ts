@@ -1,133 +1,190 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { revalidatePath } from "next/cache";
+import { getActor, stampCreate, stampUpdate, audit, userNames } from "@/lib/ownership";
+import { UserError, fail, activeStaffOptions, staffInTenant, staffName, fmtDate } from "../_lib/server";
+import {
+  APPRAISAL_CYCLES,
+  SCORE_MIN,
+  SCORE_MAX,
+  periodLabel,
+  splitPeriod,
+  ratingFor,
+  type AppraisalRow,
+  type AppraisalStatus,
+  type ActionResult,
+  type StaffOption,
+} from "../_lib/shared";
 
-// Helper to ensure we have a tenant
-async function getDefaultTenantId() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) {
-    const newTenant = await prisma.tenant.create({
-      data: {
-        name: "Default Tenant",
-        domainPrefix: "default",
-      },
-    });
-    return newTenant.id;
-  }
-  return tenant.id;
+const include = {
+  staff: { select: { firstName: true, lastName: true, jobTitle: true } },
+  reviewer: { select: { firstName: true, lastName: true } },
+} as const;
+
+type Loaded = {
+  id: string;
+  staffId: string;
+  reviewerId: string;
+  type: string;
+  status: string;
+  score: number | null;
+  notes: string | null;
+  createdAt: Date;
+  createdById: string | null;
+  staff: { firstName: string; lastName: string; jobTitle: string };
+  reviewer: { firstName: string; lastName: string };
+};
+
+function toRow(a: Loaded, names: Map<string, string>): AppraisalRow {
+  const { cycle, year } = splitPeriod(a.type);
+  return {
+    id: a.id,
+    staffId: a.staffId,
+    employee: staffName(a.staff),
+    role: a.staff.jobTitle,
+    reviewerId: a.reviewerId,
+    reviewer: staffName(a.reviewer),
+    period: a.type,
+    cycle,
+    year,
+    score: a.score,
+    rating: ratingFor(a.score),
+    status: a.status,
+    notes: a.notes ?? "",
+    date: fmtDate(a.createdAt),
+    addedBy: (a.createdById && names.get(a.createdById)) || "",
+  };
 }
 
-export async function getStaff() {
-  try {
-    const staff = await prisma.staff.findMany({
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        jobTitle: true,
-      },
-      take: 100,
-    });
-    return staff.map((s) => ({
-      id: s.id,
-      name: `${s.firstName} ${s.lastName}`,
-      role: s.jobTitle,
-    }));
-  } catch (error) {
-    console.error("Error fetching staff:", error);
-    return [];
-  }
+async function loadRow(tenantId: string, id: string, actorName?: { id: string; name: string }) {
+  const a = await prisma.appraisal.findFirst({ where: { id, tenantId }, include });
+  if (!a) return undefined;
+  const names = actorName ? new Map([[actorName.id, actorName.name]]) : await userNames(tenantId, [a.createdById]);
+  return toRow(a, names);
 }
 
-export async function getAppraisals() {
+export async function getAppraisalsData(): Promise<{ appraisals: AppraisalRow[]; staff: StaffOption[] }> {
+  const { tenantId } = await getActor();
   try {
-    const appraisals = await prisma.appraisal.findMany({
-      include: {
-        staff: true,
-        reviewer: true,
-      },
-      orderBy: { createdAt: 'desc' }
-    });
-
-    return appraisals.map(a => {
-      let rating = "Pending";
-      if (a.score !== null) {
-        if (a.score >= 4.5) rating = "Outstanding";
-        else if (a.score >= 4.0) rating = "Exceeds Expectations";
-        else if (a.score >= 3.0) rating = "Meets Expectations";
-        else rating = "Needs Improvement";
-      }
-
-      return {
-        id: a.id,
-        employee: `${a.staff.firstName} ${a.staff.lastName}`,
-        role: a.staff.jobTitle,
-        staffId: a.staffId,
-        reviewerId: a.reviewerId,
-        reviewer: `${a.reviewer.firstName} ${a.reviewer.lastName}`,
-        score: a.score,
-        rating: rating,
-        status: a.status as "Completed" | "Pending Review" | "In Progress",
-        date: a.createdAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      };
-    });
+    const [rows, staff] = await Promise.all([
+      prisma.appraisal.findMany({ where: { tenantId }, include, orderBy: { createdAt: "desc" } }),
+      activeStaffOptions(tenantId),
+    ]);
+    const names = await userNames(tenantId, rows.map((r) => r.createdById));
+    return { appraisals: rows.map((r) => toRow(r, names)), staff };
   } catch (error) {
-    console.error("Error fetching appraisals:", error);
-    return [];
-  }
-}
-
-export async function createAppraisal(data: { staffId: string, reviewerId: string, status: string, score: number | null, type?: string }) {
-  try {
-    const tenantId = await getDefaultTenantId();
-    await prisma.appraisal.create({
-      data: {
-        tenantId,
-        staffId: data.staffId,
-        reviewerId: data.reviewerId,
-        status: data.status,
-        score: data.score,
-        type: data.type || "Mid-Year",
-      },
-    });
-    revalidatePath("/dashboard/human-resources/performance/appraisals");
-    return { success: true };
-  } catch (error) {
-    console.error("Error creating appraisal:", error);
-    return { success: false, error: "Failed to create appraisal" };
+    console.error("performance: load appraisals failed", error);
+    return { appraisals: [], staff: [] };
   }
 }
 
-export async function updateAppraisal(id: string, data: { staffId: string, reviewerId: string, status: string, score: number | null, type?: string }) {
+export type AppraisalInput = {
+  id?: string;
+  staffId: string;
+  reviewerId: string;
+  cycle: string;
+  year: number;
+  score: number | null;
+  notes?: string;
+};
+
+function validScore(score: number | null) {
+  if (score === null || score === undefined) return null;
+  if (typeof score !== "number" || !Number.isFinite(score) || score < SCORE_MIN || score > SCORE_MAX) {
+    throw new UserError(`Score must be between ${SCORE_MIN.toFixed(1)} and ${SCORE_MAX.toFixed(1)}.`);
+  }
+  return Math.round(score * 10) / 10;
+}
+
+/** Creates a Draft appraisal, or edits one that is not yet Completed. */
+export async function saveAppraisal(input: AppraisalInput): Promise<ActionResult<AppraisalRow>> {
+  const actor = await getActor();
   try {
-    await prisma.appraisal.update({
-      where: { id },
-      data: {
-        staffId: data.staffId,
-        reviewerId: data.reviewerId,
-        status: data.status,
-        score: data.score,
-        type: data.type || "Mid-Year",
-      },
+    const { tenantId } = actor;
+    const staff = await staffInTenant(tenantId, input.staffId, "employee", !input.id);
+    const reviewer = await staffInTenant(tenantId, input.reviewerId, "reviewer", true);
+    if (staff.id === reviewer.id) throw new UserError("An employee cannot review their own appraisal. Choose a different reviewer.");
+    if (!APPRAISAL_CYCLES.includes(input.cycle as (typeof APPRAISAL_CYCLES)[number])) throw new UserError("Choose a review cycle.");
+    const year = Number(input.year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new UserError("Enter a valid year for the review period.");
+    const score = validScore(input.score);
+    const notes = (input.notes ?? "").trim().slice(0, 2000) || null;
+    const type = periodLabel(input.cycle, year);
+
+    const duplicate = await prisma.appraisal.findFirst({
+      where: { tenantId, staffId: staff.id, type, ...(input.id ? { NOT: { id: input.id } } : {}) },
+      select: { id: true },
     });
-    revalidatePath("/dashboard/human-resources/performance/appraisals");
-    return { success: true };
-  } catch (error) {
-    console.error("Error updating appraisal:", error);
-    return { success: false, error: "Failed to update appraisal" };
+    if (duplicate) throw new UserError(`${staffName(staff)} already has an appraisal for ${type}.`);
+
+    if (input.id) {
+      const existing = await prisma.appraisal.findFirst({ where: { id: input.id, tenantId }, select: { status: true } });
+      if (!existing) throw new UserError("Appraisal not found.");
+      if (existing.status === "Completed") throw new UserError("A completed appraisal cannot be edited.");
+      const res = await prisma.appraisal.updateMany({
+        where: { id: input.id, tenantId, status: { not: "Completed" } },
+        data: { staffId: staff.id, reviewerId: reviewer.id, type, score, notes, ...stampUpdate(actor) },
+      });
+      if (res.count === 0) throw new UserError("Appraisal could not be updated (it may have been completed or deleted).");
+      await audit(actor, "UPDATE", "Appraisal", input.id, { staffId: staff.id, reviewerId: reviewer.id, period: type, score });
+      const row = await loadRow(tenantId, input.id);
+      return { ok: true, row, message: "Appraisal updated." };
+    }
+
+    const created = await prisma.appraisal.create({
+      data: { tenantId, ...stampCreate(actor), staffId: staff.id, reviewerId: reviewer.id, type, score, notes, status: "Draft" },
+    });
+    await audit(actor, "CREATE", "Appraisal", created.id, { staff: staffName(staff), reviewer: staffName(reviewer), period: type, score });
+    const row = await loadRow(tenantId, created.id, { id: actor.userId, name: actor.name });
+    return { ok: true, row, message: `Appraisal for ${staffName(staff)} (${type}) created as Draft.` };
+  } catch (e) {
+    return fail(e, "save the appraisal");
   }
 }
 
-export async function deleteAppraisal(id: string) {
+const TRANSITIONS: Record<AppraisalStatus, AppraisalStatus[]> = {
+  Draft: ["Submitted"],
+  Submitted: ["Completed", "Draft"],
+  Completed: [],
+};
+
+/** Moves an appraisal along Draft -> Submitted -> Completed (or returns a Submitted one to Draft). */
+export async function setAppraisalStatus(id: string, to: AppraisalStatus): Promise<ActionResult<AppraisalRow>> {
+  const actor = await getActor();
   try {
-    await prisma.appraisal.delete({
-      where: { id },
+    const { tenantId } = actor;
+    const a = await prisma.appraisal.findFirst({ where: { id, tenantId }, select: { status: true, score: true } });
+    if (!a) throw new UserError("Appraisal not found.");
+    const from = (a.status in TRANSITIONS ? a.status : "Draft") as AppraisalStatus;
+    if (!TRANSITIONS[from].includes(to)) throw new UserError(`A ${a.status} appraisal cannot be moved to ${to}.`);
+    if ((to === "Submitted" || to === "Completed") && a.score === null) {
+      throw new UserError("Enter a score before submitting or completing the appraisal.");
+    }
+    const res = await prisma.appraisal.updateMany({
+      where: { id, tenantId, status: a.status },
+      data: { status: to, ...stampUpdate(actor) },
     });
-    revalidatePath("/dashboard/human-resources/performance/appraisals");
-    return { success: true };
-  } catch (error) {
-    console.error("Error deleting appraisal:", error);
-    return { success: false, error: "Failed to delete appraisal" };
+    if (res.count === 0) throw new UserError("The appraisal was changed by someone else. Reload and try again.");
+    const action = to === "Completed" ? "APPROVE" : to === "Draft" ? "REJECT" : "SUBMIT";
+    await audit(actor, action, "Appraisal", id, { from: a.status, to });
+    const row = await loadRow(tenantId, id);
+    const msg = to === "Submitted" ? "Appraisal submitted for review." : to === "Completed" ? "Appraisal completed." : "Appraisal returned to Draft.";
+    return { ok: true, row, message: msg };
+  } catch (e) {
+    return fail(e, "change the appraisal status");
+  }
+}
+
+export async function deleteAppraisal(id: string): Promise<ActionResult> {
+  const actor = await getActor();
+  try {
+    const a = await prisma.appraisal.findFirst({ where: { id, tenantId: actor.tenantId }, select: { type: true, staffId: true, status: true } });
+    if (!a) throw new UserError("Appraisal not found.");
+    const res = await prisma.appraisal.deleteMany({ where: { id, tenantId: actor.tenantId } });
+    if (res.count === 0) throw new UserError("Appraisal not found.");
+    await audit(actor, "DELETE", "Appraisal", id, { staffId: a.staffId, period: a.type, status: a.status });
+    return { ok: true, message: "Appraisal deleted." };
+  } catch (e) {
+    return fail(e, "delete the appraisal");
   }
 }

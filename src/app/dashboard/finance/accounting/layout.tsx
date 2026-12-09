@@ -27,10 +27,10 @@ export default function AccountingLayout({ children }: { children: React.ReactNo
           <p className="text-sm text-primary-200 font-medium mt-1">Manage core accounting functions, ledgers, payables, and assets.</p>
         </div>
         <div className="flex gap-3">
-          <button className="flex items-center gap-2 px-4 py-2.5 bg-white text-primary-900 rounded-xl font-bold text-sm transition-all shadow-sm hover:bg-slate-50">
+          <Link href="/dashboard/finance/accounting/journals" className="flex items-center gap-2 px-4 py-2.5 bg-white text-primary-900 rounded-xl font-bold text-sm transition-all shadow-sm hover:bg-slate-50">
             <Plus className="w-4 h-4" />
             New Journal Entry
-          </button>
+          </Link>
         </div>
       </div>
 

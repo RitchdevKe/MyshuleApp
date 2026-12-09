@@ -1,208 +1,161 @@
 "use client";
 
-import React, { useState } from "react";
-import { GitCompareArrows, UploadCloud, Search, CheckCircle2, AlertCircle, FileSpreadsheet, ArrowRight, Landmark } from "lucide-react";
-import { autoMatchTransactionsAction } from "./actions";
+import React, { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { CheckCircle2, X, Trash2 } from "lucide-react";
+import { ledgerBalanceAt, saveReconciliation, deleteReconciliation } from "./actions";
 
-type BankAccount = { id: string; bankName: string; accountName: string; accountNumber: string };
-type BankTransaction = { id: string; bankAccountId: string; date: Date; description: string; reference: string | null; amount: number; isReconciled: boolean; type: string };
-type BankReconciliation = { id: string; statementBalance: number; systemBalance: number; difference: number; status: string };
+type Account = { id: string; label: string; linked: boolean };
+type Txn = { id: string; bankAccountId: string; date: string; description: string; reference: string | null; amount: number; type: string };
+type Hist = { id: string; account: string; statementDate: string; statementBalance: number; systemBalance: number; difference: number; status: string; items: number; by: string | null; at: string };
 
-export default function ReconciliationClient({
-  accounts,
-  transactions,
-  latestReconciliation
-}: {
-  accounts: BankAccount[];
-  transactions: BankTransaction[];
-  latestReconciliation: BankReconciliation | null;
-}) {
-  const [activeBankId, setActiveBankId] = useState(accounts.length > 0 ? accounts[0].id : "");
-  const [isMatching, setIsMatching] = useState(false);
+const fmt = (n: number) => n.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const today = () => new Date().toISOString().slice(0, 10);
+const input = "w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-500";
 
-  const activeTransactions = transactions.filter(t => t.bankAccountId === activeBankId);
-  const activeReconciliations = latestReconciliation; // Note: In a real app we'd filter reconciliations by activeBankId as well, but for simplicity using the prop passed down.
+export default function ReconciliationClient({ accounts, transactions, history }: { accounts: Account[]; transactions: Txn[]; history: Hist[] }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [bankId, setBankId] = useState(accounts[0]?.id ?? "");
+  const [date, setDate] = useState(today());
+  const [stmt, setStmt] = useState("");
+  const [ledger, setLedger] = useState<number | null>(null);
+  const [cleared, setCleared] = useState<Set<string>>(new Set());
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const handleAutoMatch = async () => {
-    if (!activeBankId) return;
-    setIsMatching(true);
-    try {
-      await autoMatchTransactionsAction(activeBankId);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setIsMatching(false);
-    }
-  };
+  useEffect(() => {
+    let live = true;
+    setLedger(null);
+    if (bankId && date) ledgerBalanceAt(bankId, date).then((r) => live && setLedger(r.balance));
+    return () => { live = false; };
+  }, [bankId, date, history]);
 
-  const dummyBankStatement = [
-    { id: "bnk-1", date: "10 Oct 2026", desc: "M-PESA PAYBILL 888999", amount: "45,000", matchStatus: "unmatched", matchTo: null },
-    { id: "bnk-2", date: "09 Oct 2026", desc: "CHQ BR CLEARING 0012", amount: "-120,000", matchStatus: "unmatched", matchTo: null },
-    { id: "bnk-3", date: "07 Oct 2026", desc: "BANK CHARGES", amount: "-1,500", matchStatus: "unmatched", matchTo: null },
-  ];
+  const items = useMemo(() => transactions.filter((t) => t.bankAccountId === bankId && t.date.slice(0, 10) <= date), [transactions, bankId, date]);
+  const unclearedIn = items.filter((t) => !cleared.has(t.id) && t.type === "IN").reduce((s, t) => s + t.amount, 0);
+  const unclearedOut = items.filter((t) => !cleared.has(t.id) && t.type === "OUT").reduce((s, t) => s + t.amount, 0);
+  const stmtNum = stmt === "" ? null : Number(stmt);
+  const adjusted = stmtNum === null ? null : stmtNum + unclearedIn - unclearedOut;
+  const diff = adjusted === null || ledger === null ? null : Math.round((adjusted - ledger) * 100) / 100;
+
+  const toggle = (id: string) => setCleared((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  const save = () =>
+    start(async () => {
+      const res = await saveReconciliation({ bankAccountId: bankId, statementDate: date, statementBalance: stmt === "" ? NaN : Number(stmt), clearedIds: Array.from(cleared) });
+      if (res.success) {
+        setErrors({});
+        setCleared(new Set());
+        setStmt("");
+        setNotice({ ok: true, text: res.message });
+        router.refresh();
+      } else {
+        setErrors(("fieldErrors" in res && res.fieldErrors) || {});
+        setNotice({ ok: false, text: res.error });
+      }
+    });
 
   return (
     <div className="space-y-6">
-      {/* Header & Controls */}
-      <div className="flex flex-col md:flex-row justify-between items-center gap-4 mb-8">
-        <div>
-          <h2 className="text-xl font-black text-slate-800">Reconciliation Workspace</h2>
-          <p className="text-sm font-medium text-slate-500 mt-1">Match system records against imported bank statements.</p>
-        </div>
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          <select 
-            value={activeBankId}
-            onChange={(e) => setActiveBankId(e.target.value)}
-            className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer"
-          >
-            {accounts.map(acc => (
-              <option key={acc.id} value={acc.id}>{acc.bankName} - {acc.accountName}</option>
-            ))}
-            {accounts.length === 0 && <option value="">No Accounts Found</option>}
-          </select>
-          <button className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-sm font-bold shadow-sm transition-all">
-             <UploadCloud className="w-4 h-4 text-primary-900" /> Import Statement
-          </button>
-          <button 
-            onClick={handleAutoMatch}
-            disabled={isMatching || !activeBankId}
-            className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl text-sm font-bold shadow-md shadow-primary-900/20 transition-all disabled:opacity-50"
-          >
-             <GitCompareArrows className="w-4 h-4" /> {isMatching ? "Matching..." : "Auto-Match"}
-          </button>
-        </div>
+      <div>
+        <h2 className="text-xl font-black text-slate-800">Bank Reconciliation</h2>
+        <p className="text-sm font-medium text-slate-500 mt-1">Enter the closing balance from the bank statement, tick the items that appear on it, and compare with the ledger balance of the account.</p>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-         <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl">
-            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Statement Bal</p>
-            <p className="text-xl font-black text-slate-800">
-               KSh {activeReconciliations?.statementBalance?.toLocaleString() || "0"}
-            </p>
-         </div>
-         <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl">
-            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">System Bal</p>
-            <p className="text-xl font-black text-slate-800">
-               KSh {activeReconciliations?.systemBalance?.toLocaleString() || "0"}
-            </p>
-         </div>
-         <div className="bg-amber-50 border border-amber-100 p-4 rounded-2xl col-span-1 md:col-span-2 flex items-center justify-between">
+      {notice && (
+        <div role="status" data-notice={notice.ok ? "ok" : "error"} className={`flex justify-between items-center px-4 py-3 rounded-xl text-sm font-bold ${notice.ok ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"}`}>
+          <span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label="Dismiss"><X className="w-4 h-4" /></button>
+        </div>
+      )}
+
+      {accounts.length === 0 ? (
+        <div className="py-12 text-center text-slate-500">No active bank accounts. Add one under Bank Accounts first.</div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-               <p className="text-xs font-bold text-amber-600 uppercase tracking-wider mb-1">Difference</p>
-               <p className="text-xl font-black text-amber-700">
-                  KSh {activeReconciliations?.difference?.toLocaleString() || "0"}
-               </p>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1" htmlFor="rec-bank">Bank account</label>
+              <select id="rec-bank" className={input} value={bankId} onChange={(e) => { setBankId(e.target.value); setCleared(new Set()); }}>
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              </select>
             </div>
-            <div className="text-right">
-               <p className="text-sm font-bold text-amber-700">
-                 {activeTransactions.filter(t => !t.isReconciled).length} Unmatched items
-               </p>
-               <button className="text-xs font-bold text-amber-800 underline mt-1">Review items</button>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1" htmlFor="rec-date">Statement date</label>
+              <input id="rec-date" type="date" className={input} value={date} onChange={(e) => setDate(e.target.value)} />
+              {errors.statementDate && <p className="text-xs text-rose-600 font-semibold mt-1">{errors.statementDate}</p>}
             </div>
-         </div>
-      </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1" htmlFor="rec-stmt">Statement closing balance</label>
+              <input id="rec-stmt" type="number" step="0.01" className={input} value={stmt} onChange={(e) => setStmt(e.target.value)} placeholder="e.g. 250000" />
+              {errors.statementBalance && <p className="text-xs text-rose-600 font-semibold mt-1" data-error="statementBalance">{errors.statementBalance}</p>}
+            </div>
+          </div>
 
-      {/* Workspace Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 relative">
-         
-         {/* Center Link Icon (Visual Only) */}
-         <div className="hidden lg:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 bg-white border border-slate-200 rounded-full items-center justify-center shadow-sm z-10 text-slate-400">
-            <GitCompareArrows className="w-5 h-5" />
-         </div>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {[
+              ["Statement balance", stmtNum === null ? "-" : fmt(stmtNum)],
+              ["+ Uncleared deposits", fmt(unclearedIn)],
+              ["- Uncleared payments", fmt(unclearedOut)],
+              ["Ledger balance", ledger === null ? "..." : fmt(ledger)],
+              ["Difference", diff === null ? "-" : fmt(diff)],
+            ].map(([k, v]) => (
+              <div key={k} className={`p-4 rounded-2xl border ${k === "Difference" ? (diff === 0 ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200") : "bg-slate-50 border-slate-100"}`}>
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{k}</p>
+                <p className="text-lg font-black text-slate-800" data-summary={k}>KSh {v}</p>
+              </div>
+            ))}
+          </div>
 
-         {/* Left Column: System Transactions */}
-         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[500px]">
+          <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
             <div className="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
-               <h3 className="font-bold text-slate-800 flex items-center gap-2">
-                 <FileSpreadsheet className="w-4 h-4 text-primary-900" />
-                 System Records
-               </h3>
-               <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input type="text" placeholder="Search..." className="pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:ring-1 focus:ring-primary-900 w-40" />
-               </div>
+              <h3 className="font-bold text-slate-800">Unreconciled bank transactions up to the statement date</h3>
+              <button onClick={() => setCleared(new Set(items.map((t) => t.id)))} className="text-xs font-bold text-primary-900 hover:underline">Tick all</button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-               {activeTransactions.length === 0 && (
-                 <div className="text-center text-sm text-slate-500 py-8">No transactions found.</div>
-               )}
-               {activeTransactions.map((tx) => (
-                  <div key={tx.id} className={`p-4 rounded-2xl border transition-all ${
-                     tx.isReconciled ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}>
-                     <div className="flex justify-between items-start mb-2">
-                        <div>
-                           <p className="font-bold text-slate-800 text-sm">{tx.description}</p>
-                           <p className="text-xs font-medium text-slate-500 mt-0.5">
-                             {new Date(tx.date).toLocaleDateString()} • {tx.reference || "No Ref"}
-                           </p>
-                        </div>
-                        <p className={`font-black text-sm ${tx.type === 'OUT' ? 'text-slate-800' : 'text-emerald-600'}`}>
-                           {tx.type === 'OUT' ? '-' : ''}{tx.amount.toLocaleString()}
-                        </p>
-                     </div>
-                     <div className="flex justify-between items-center mt-3 pt-3 border-t border-slate-100">
-                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider ${
-                           tx.isReconciled ? 'text-emerald-600' : 'text-slate-400'
-                        }`}>
-                           {tx.isReconciled && <CheckCircle2 className="w-3 h-3" />}
-                           {!tx.isReconciled && <div className="w-2 h-2 rounded-full bg-slate-300" />}
-                           {tx.isReconciled ? "matched" : "unmatched"}
-                        </span>
-                        
-                        {!tx.isReconciled && (
-                           <button className="text-xs font-bold text-primary-900 hover:underline">Find Match</button>
-                        )}
-                     </div>
-                  </div>
-               ))}
-            </div>
-         </div>
+            <table className="w-full text-left text-sm">
+              <tbody className="divide-y divide-slate-100">
+                {items.map((t) => (
+                  <tr key={t.id} className={cleared.has(t.id) ? "bg-emerald-50/40" : ""}>
+                    <td className="px-4 py-3 w-10"><input type="checkbox" aria-label={`Cleared ${t.description}`} checked={cleared.has(t.id)} onChange={() => toggle(t.id)} /></td>
+                    <td className="px-4 py-3"><p className="font-bold text-slate-800">{t.description}</p><p className="text-xs text-slate-500">{new Date(t.date).toLocaleDateString("en-KE")} • {t.reference || "No ref"}</p></td>
+                    <td className={`px-4 py-3 text-right font-black ${t.type === "IN" ? "text-emerald-600" : "text-slate-800"}`}>{t.type === "IN" ? "+" : "-"}{fmt(t.amount)}</td>
+                  </tr>
+                ))}
+                {items.length === 0 && <tr><td className="px-4 py-8 text-center text-slate-500">No unreconciled transactions for this account up to this date.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">The ledger balance includes every posted journal line on the account&apos;s ledger account (bank transactions, and fee receipts if the account is linked to the main Bank account 1010).</p>
+          <button onClick={save} disabled={pending || !bankId} className="px-6 py-3 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold disabled:opacity-60">{pending ? "Saving..." : "Save Reconciliation"}</button>
+        </>
+      )}
 
-         {/* Right Column: Bank Statement */}
-         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[500px]">
-            <div className="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
-               <h3 className="font-bold text-slate-800 flex items-center gap-2">
-                 <Landmark className="w-4 h-4 text-primary-900" />
-                 Bank Statement
-               </h3>
-               <span className="text-xs font-bold bg-primary-100 text-primary-800 px-2.5 py-1 rounded-lg">Imported: 2h ago</span>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-               {dummyBankStatement.map((tx) => (
-                  <div key={tx.id} className={`p-4 rounded-2xl border transition-all ${
-                     tx.matchStatus === 'matched' ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}>
-                     <div className="flex justify-between items-start mb-2">
-                        <div>
-                           <p className="font-bold text-slate-800 text-sm">{tx.desc}</p>
-                           <p className="text-xs font-medium text-slate-500 mt-0.5">{tx.date}</p>
-                        </div>
-                        <p className={`font-black text-sm ${tx.amount.startsWith('-') ? 'text-slate-800' : 'text-emerald-600'}`}>
-                           {tx.amount}
-                        </p>
-                     </div>
-                     <div className="flex justify-between items-center mt-3 pt-3 border-t border-slate-100">
-                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider ${
-                           tx.matchStatus === 'matched' ? 'text-emerald-600' : 'text-rose-500'
-                        }`}>
-                           {tx.matchStatus === 'matched' && <CheckCircle2 className="w-3 h-3" />}
-                           {tx.matchStatus === 'unmatched' && <AlertCircle className="w-3 h-3" />}
-                           {tx.matchStatus === 'unmatched' ? 'Needs Action' : tx.matchStatus}
-                        </span>
-                        
-                        {tx.matchStatus === 'unmatched' && (
-                           <button className="flex items-center gap-1 text-xs font-bold text-primary-900 hover:underline">
-                              Create Transaction <ArrowRight className="w-3 h-3" />
-                           </button>
-                        )}
-                     </div>
-                  </div>
-               ))}
-            </div>
-         </div>
-
+      <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
+        <div className="p-4 border-b border-slate-100 bg-slate-50"><h3 className="font-bold text-slate-800">Reconciliation history</h3></div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50/80"><tr>{["Account", "Statement date", "Statement", "Ledger", "Difference", "Items", "Status", "By", ""].map((h) => <th key={h} className="px-4 py-2 text-xs font-bold text-slate-500 uppercase">{h}</th>)}</tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {history.map((h) => (
+                <tr key={h.id} data-rec={h.account}>
+                  <td className="px-4 py-2 font-bold">{h.account}</td>
+                  <td className="px-4 py-2">{new Date(h.statementDate).toLocaleDateString("en-KE")}</td>
+                  <td className="px-4 py-2">{fmt(h.statementBalance)}</td>
+                  <td className="px-4 py-2">{fmt(h.systemBalance)}</td>
+                  <td className={`px-4 py-2 font-bold ${h.difference === 0 ? "text-emerald-600" : "text-amber-700"}`}>{fmt(h.difference)}</td>
+                  <td className="px-4 py-2">{h.items}</td>
+                  <td className="px-4 py-2">{h.status === "COMPLETED" ? <span className="inline-flex items-center gap-1 text-emerald-700 font-bold"><CheckCircle2 className="w-3 h-3" />Completed</span> : <span className="text-amber-700 font-bold">Draft</span>}</td>
+                  <td className="px-4 py-2 text-xs text-slate-500">{h.by ?? "-"}<br />{new Date(h.at).toLocaleString("en-KE")}</td>
+                  <td className="px-4 py-2">
+                    {h.status !== "COMPLETED" && (
+                      <button aria-label="Delete draft reconciliation" disabled={pending} onClick={() => confirm("Remove this draft reconciliation? Its items become unreconciled again.") && start(async () => { const r = await deleteReconciliation(h.id); setNotice({ ok: r.success, text: r.success ? r.message : r.error }); router.refresh(); })} className="p-1.5 text-slate-400 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {history.length === 0 && <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-500">No reconciliations saved yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

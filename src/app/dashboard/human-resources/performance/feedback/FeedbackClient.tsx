@@ -1,27 +1,11 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useTransition } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { MessageCircle, Heart, Lightbulb, Users, Plus, Star, Filter, Trash2, Edit2, X, Check, Loader2 } from "lucide-react";
-import { createFeedback, updateFeedback, deleteFeedback, likeFeedback } from "./actions";
+import { saveFeedback, deleteFeedback, likeFeedback } from "./actions";
+import { PERFORMANCE_CHANGED_EVENT, type FeedbackRow as Feedback, type StaffOption as StaffMember } from "../_lib/shared";
 
-type StaffMember = {
-  id: string;
-  name: string;
-  role: string;
-  department: string;
-};
-
-type Feedback = {
-  id: string;
-  recipientId: string;
-  recipientName: string;
-  senderId: string;
-  senderName: string;
-  type: string;
-  date: string;
-  content: string;
-  likes: number;
-};
+const notifyChanged = () => window.dispatchEvent(new Event(PERFORMANCE_CHANGED_EVENT));
 
 const FEEDBACK_TYPES = [
   { name: "Leadership", icon: Star, color: "text-amber-600", bg: "bg-amber-50" },
@@ -30,9 +14,16 @@ const FEEDBACK_TYPES = [
   { name: "Core Values", icon: Heart, color: "text-rose-600", bg: "bg-rose-50" },
 ];
 
-export default function FeedbackClient({ staffMembers, initialFeedbacks }: { staffMembers: StaffMember[], initialFeedbacks: Feedback[] }) {
+export default function FeedbackClient({ staffMembers, initialFeedbacks, mySenderId }: { staffMembers: StaffMember[], initialFeedbacks: Feedback[], mySenderId: string }) {
   const [feedbacks, setFeedbacks] = useState<Feedback[]>(initialFeedbacks);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, setIsPending] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [formError, setFormError] = useState("");
+  const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
+  const show = (ok: boolean, text: string) => {
+    setFlash({ ok, text });
+    window.setTimeout(() => setFlash(null), 6000);
+  };
 
   useEffect(() => {
     setFeedbacks(initialFeedbacks);
@@ -86,82 +77,56 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
       setIsEditing(null);
       setFormData({
         recipientId: "",
-        senderId: "",
+        senderId: mySenderId,
         type: "Leadership",
         content: "",
       });
     }
+    setFormError("");
     setIsModalOpen(true);
   };
 
-  const handleSave = () => {
-    if (!formData.recipientId || !formData.senderId || !formData.content) {
-      alert("Please fill all fields");
-      return;
-    }
-
-    startTransition(async () => {
-      const recipient = staffMembers.find(s => s.id === formData.recipientId)?.name || formData.recipientId;
-      const sender = staffMembers.find(s => s.id === formData.senderId)?.name || formData.senderId;
-
-      if (isEditing) {
-        setFeedbacks(prev => prev.map(fb => fb.id === isEditing ? {
-          ...fb,
-          recipientId: formData.recipientId,
-          recipientName: recipient,
-          senderId: formData.senderId,
-          senderName: sender,
-          type: formData.type,
-          content: formData.content,
-        } : fb));
-        
-        await updateFeedback(isEditing, {
-          recipientId: formData.recipientId,
-          senderId: formData.senderId,
-          category: formData.type,
-          content: formData.content,
-        });
-      } else {
-        const newFeedback: Feedback = {
-          id: `temp-${Date.now()}`,
-          recipientId: formData.recipientId,
-          recipientName: recipient,
-          senderId: formData.senderId,
-          senderName: sender,
-          type: formData.type,
-          date: new Date().toISOString(),
-          content: formData.content,
-          likes: 0,
-        };
-        setFeedbacks(prev => [newFeedback, ...prev]);
-
-        await createFeedback({
-          recipientId: formData.recipientId,
-          senderId: formData.senderId,
-          category: formData.type,
-          content: formData.content,
-        });
-      }
-      setIsModalOpen(false);
+  const handleSave = async () => {
+    if (!formData.senderId) return setFormError("Choose the sender.");
+    if (!formData.recipientId) return setFormError("Choose the recipient.");
+    if (formData.senderId === formData.recipientId) return setFormError("Sender and recipient must be different people.");
+    if (formData.content.trim().length < 5) return setFormError("Write the feedback message (at least 5 characters).");
+    setFormError("");
+    setIsPending(true);
+    const result = await saveFeedback({
+      id: isEditing ?? undefined,
+      recipientId: formData.recipientId,
+      senderId: formData.senderId,
+      category: formData.type,
+      content: formData.content,
     });
+    setIsPending(false);
+    if (!result.ok) return setFormError(result.error);
+    const row = result.row;
+    if (row) setFeedbacks(prev => (prev.some(fb => fb.id === row.id) ? prev.map(fb => (fb.id === row.id ? row : fb)) : [row, ...prev]));
+    setIsModalOpen(false);
+    show(true, result.message ?? "Feedback saved.");
+    notifyChanged();
   };
 
-  const handleDelete = (id: string) => {
-    if (confirm("Are you sure you want to delete this feedback?")) {
-      startTransition(async () => {
-        setFeedbacks(prev => prev.filter(fb => fb.id !== id));
-        await deleteFeedback(id);
-      });
-    }
+  const handleDelete = async (id: string) => {
+    if (!confirm("Delete this feedback? This cannot be undone.")) return;
+    setBusyId(id);
+    const result = await deleteFeedback(id);
+    setBusyId(null);
+    if (!result.ok) return show(false, result.error);
+    setFeedbacks(prev => prev.filter(fb => fb.id !== id));
+    show(true, result.message ?? "Feedback deleted.");
+    notifyChanged();
   };
 
-  const handleLike = (id: string) => {
-    startTransition(async () => {
-      setFeedbacks(prev => prev.map(fb => fb.id === id ? { ...fb, likes: fb.likes + 1 } : fb));
-      if (!id.startsWith('temp-')) {
-        await likeFeedback(id);
-      }
-    });
+  const handleLike = async (id: string) => {
+    setFeedbacks(prev => prev.map(fb => fb.id === id ? { ...fb, likes: fb.likes + 1 } : fb));
+    const result = await likeFeedback(id);
+    if (!result.ok) {
+      setFeedbacks(prev => prev.map(fb => fb.id === id ? { ...fb, likes: Math.max(0, fb.likes - 1) } : fb));
+      show(false, result.error);
+    }
   };
 
   const filteredFeedbacks = feedbacks.filter(fb => filterType === "All" || fb.type === filterType);
@@ -178,6 +143,11 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
 
   return (
     <div className="space-y-6">
+      {flash && (
+        <div className={`px-4 py-3 rounded-xl text-sm font-bold ${flash.ok ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"}`} role="status">
+          {flash.text}
+        </div>
+      )}
       {/* Top Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex items-center gap-4">
@@ -238,11 +208,11 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
             
             return (
                <div key={fb.id} className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm p-6 hover:shadow-lg transition-all duration-300 flex gap-4 relative group">
-                  <div className="absolute top-4 right-4 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button onClick={() => handleOpenModal(fb)} className="p-1.5 bg-slate-100 hover:bg-primary-50 hover:text-primary-600 text-slate-400 rounded-lg transition-colors">
+                  <div className="absolute top-4 right-4 flex items-center gap-2 ">
+                    <button title="Edit feedback" onClick={() => handleOpenModal(fb)} className="p-1.5 bg-slate-100 hover:bg-primary-50 hover:text-primary-600 text-slate-400 rounded-lg transition-colors">
                       <Edit2 className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={() => handleDelete(fb.id)} className="p-1.5 bg-slate-100 hover:bg-red-50 hover:text-red-600 text-slate-400 rounded-lg transition-colors">
+                    <button disabled={busyId === fb.id} title="Delete feedback" onClick={() => handleDelete(fb.id)} className="p-1.5 bg-slate-100 hover:bg-red-50 hover:text-red-600 text-slate-400 rounded-lg transition-colors">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -255,6 +225,7 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
                         <div>
                            <p className="text-sm font-bold text-slate-800">To: {fb.recipientName}</p>
                            <p className="text-xs font-medium text-slate-500">From: {fb.senderName}</p>
+                           {fb.addedBy && <p className="text-[10px] text-slate-400">Recorded by {fb.addedBy}</p>}
                         </div>
                         <span className="text-xs font-bold text-slate-400">{formatDate(fb.date)}</span>
                      </div>
@@ -279,7 +250,7 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
          })}
          {filteredFeedbacks.length === 0 && (
             <div className="col-span-full py-12 text-center text-slate-500 font-medium">
-              No feedback found matching the selected filters.
+              {feedbacks.length === 0 ? "No feedback yet. Use Give Feedback to recognise a colleague." : "No feedback in this category."}
             </div>
          )}
       </div>
@@ -295,6 +266,7 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
             </div>
             
             <div className="p-6 space-y-4">
+              {formError && <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-sm font-bold text-red-700" role="alert">{formError}</div>}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-600">Sender</label>
@@ -307,15 +279,6 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
                     {staffMembers.map(s => (
                       <option key={s.id} value={s.id}>{s.name} ({s.role})</option>
                     ))}
-                    {/* Fallbacks for mocked data without staff members in DB */}
-                    {staffMembers.length === 0 && (
-                      <>
-                         <option value="mock-1">Jane Doe</option>
-                         <option value="mock-2">Alice Wanjiku</option>
-                         <option value="mock-4">Robert Kiprono</option>
-                         <option value="mock-6">David Mwangi</option>
-                      </>
-                    )}
                   </select>
                 </div>
                 
@@ -330,14 +293,6 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
                     {staffMembers.map(s => (
                       <option key={s.id} value={s.id}>{s.name} ({s.role})</option>
                     ))}
-                    {staffMembers.length === 0 && (
-                      <>
-                         <option value="mock-3">Sarah Connor</option>
-                         <option value="mock-5">John Smith</option>
-                         <option value="mock-7">Michael Ochieng</option>
-                         <option value="mock-1">Jane Doe</option>
-                      </>
-                    )}
                   </select>
                 </div>
               </div>
@@ -347,6 +302,7 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                   {FEEDBACK_TYPES.map(type => (
                     <button
+                      type="button"
                       key={type.name}
                       onClick={() => setFormData(prev => ({ ...prev, type: type.name }))}
                       className={`py-2 px-3 rounded-xl border text-xs font-bold flex flex-col items-center gap-1 transition-all
@@ -364,6 +320,7 @@ export default function FeedbackClient({ staffMembers, initialFeedbacks }: { sta
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-600">Feedback Message</label>
                 <textarea
+                  maxLength={2000}
                   value={formData.content}
                   onChange={(e) => setFormData(prev => ({ ...prev, content: e.target.value }))}
                   placeholder="Share your feedback..."

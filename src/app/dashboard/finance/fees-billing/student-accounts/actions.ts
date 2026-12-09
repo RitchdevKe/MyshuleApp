@@ -1,108 +1,72 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
-export async function fetchStudentAccounts(filters?: {
-  search?: string;
-  classId?: string;
-  arrearsOnly?: boolean;
-}) {
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export async function fetchStudentAccounts(filters?: { search?: string; classId?: string; arrearsOnly?: boolean }) {
+  const tenantId = await requireTenantId();
   const { search, classId, arrearsOnly } = filters || {};
+  const words = String(search ?? "").trim().split(/\s+/).filter(Boolean);
 
   const students = await prisma.student.findMany({
-    include: {
+    where: {
+      tenantId,
+      ...(words.length
+        ? {
+            AND: words.map((w) => ({
+              OR: [
+                { firstName: { contains: w, mode: "insensitive" as const } },
+                { lastName: { contains: w, mode: "insensitive" as const } },
+                { admissionNumber: { contains: w, mode: "insensitive" as const } },
+              ],
+            })),
+          }
+        : {}),
+      ...(classId ? { enrollments: { some: { classId, tenantId } } } : {}),
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      admissionNumber: true,
       enrollments: {
-        include: {
-          class: true,
-          stream: true,
-        },
-        orderBy: {
-          academicYear: {
-            startDate: "desc",
-          },
-        },
+        select: { classId: true, class: { select: { name: true } }, stream: { select: { name: true } } },
+        orderBy: { academicYear: { startDate: "desc" } },
         take: 1,
       },
       invoices: {
-        include: {
-          payments: true,
-        },
+        where: { status: { not: "CANCELLED" } },
+        select: { totalAmount: true, amountPaid: true, balanceDue: true },
       },
     },
-    where: {
-      ...(search
-        ? {
-            OR: [
-              { firstName: { contains: search, mode: "insensitive" } },
-              { lastName: { contains: search, mode: "insensitive" } },
-              { admissionNumber: { contains: search, mode: "insensitive" } },
-            ],
-          }
-        : {}),
-      ...(classId
-        ? {
-            enrollments: {
-              some: {
-                classId,
-              },
-            },
-          }
-        : {}),
-    },
+    orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
   });
 
-  const formattedStudents = students.map((student) => {
-    // Assuming opening balance is calculated from older terms, 
-    // but here we just sum all invoices for simplicity, so op = 0.
-    const openingBalance = 0;
-    
-    const charges = student.invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-    const payments = student.invoices.reduce((sum, inv) => sum + inv.amountPaid, 0);
-    const balanceDue = charges - payments; // Or sum of inv.balanceDue
-
-    let status = "Cleared";
-    if (balanceDue > 0) {
-      // In this system, anything partially paid but not cleared is arrears?
-      // Or if payments > 0, we can say "Partial", but let's stick to "Arrears" if due > 0
-      status = payments > 0 ? (payments < charges ? "Partial" : "Arrears") : "Arrears";
-      // Actually, if balanceDue > 0 and past due, it's arrears. 
-      // We will classify > 0 as Arrears, and if partially paid "Partial" is fine.
-      if (payments > 0 && balanceDue > 0) status = "Partial";
-      if (payments === 0 && balanceDue > 0) status = "Arrears";
-    } else if (balanceDue < 0) {
-      status = "Overpaid";
-    } else {
-      status = "Cleared";
-    }
-
-    const latestEnrollment = student.enrollments[0];
-    const className = latestEnrollment
-      ? `${latestEnrollment.class.name} - ${latestEnrollment.stream.name}`
-      : "Unassigned";
-
+  const rows = students.map((s) => {
+    const charges = r2(s.invoices.reduce((t, i) => t + i.totalAmount, 0));
+    const paid = r2(s.invoices.reduce((t, i) => t + i.amountPaid, 0));
+    const bal = r2(s.invoices.reduce((t, i) => t + i.balanceDue, 0));
+    const status = s.invoices.length === 0 ? "Not billed" : bal < 0 ? "Overpaid" : bal === 0 ? "Cleared" : paid > 0 ? "Partial" : "Arrears";
+    const e = s.enrollments[0];
     return {
-      id: student.id,
-      name: `${student.firstName} ${student.lastName}`,
-      adm: student.admissionNumber,
-      class: className,
-      classId: latestEnrollment?.classId,
-      op: openingBalance,
+      id: s.id,
+      name: `${s.firstName} ${s.lastName}`,
+      adm: s.admissionNumber,
+      class: e ? `${e.class.name}${e.stream?.name ? ` - ${e.stream.name}` : ""}` : "Unassigned",
+      classId: e?.classId,
+      invoices: s.invoices.length,
       charges,
-      paid: payments,
-      bal: balanceDue,
+      paid,
+      bal,
       status,
     };
   });
-
-  if (arrearsOnly) {
-    return formattedStudents.filter(s => s.bal > 0);
-  }
-
-  return formattedStudents;
+  return arrearsOnly ? rows.filter((s) => s.bal > 0) : rows;
 }
 
 export async function fetchClasses() {
-  return prisma.class.findMany({
-    orderBy: { name: 'asc' }
-  });
+  const tenantId = await requireTenantId();
+  return prisma.class.findMany({ where: { tenantId }, select: { id: true, name: true }, orderBy: { name: "asc" } });
 }

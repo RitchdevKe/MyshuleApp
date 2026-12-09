@@ -3,8 +3,8 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Search, MapPin, Target, Shield, Heart, GraduationCap, Award, BookOpen, Star, BarChart3 } from "lucide-react";
-import { getEngagementLayoutStats } from "@/app/actions/studentLife";
+import { Target, Heart, Award, BookOpen, Star, BarChart3, Users } from "lucide-react";
+import { getEngagementLayoutStats } from "@/app/actions/student-life/engagement";
 
 export default function EngagementLayout({
   children,
@@ -14,34 +14,42 @@ export default function EngagementLayout({
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
-    { label: "Portfolios", value: "...", sub: "Active students", color: "from-primary-800 to-primary-900" },
-    { label: "Avg. Participation", value: "...", sub: "Overall metric", color: "from-emerald-600 to-teal-700" },
-    { label: "Service Hours", value: "...", sub: "Total tracked", color: "from-indigo-600 to-violet-700" },
-    { label: "Awards Given", value: "...", sub: "This year", color: "from-amber-500 to-orange-600" },
+    { label: "Participation", value: "...", sub: "Students in 1+ activity", color: "from-primary-800 to-primary-900" },
+    { label: "Active Campaigns", value: "...", sub: "Running now", color: "from-emerald-600 to-teal-700" },
+    { label: "Upcoming Events", value: "...", sub: "From today", color: "from-indigo-600 to-violet-700" },
+    { label: "Survey Responses", value: "...", sub: "All surveys", color: "from-amber-500 to-orange-600" },
   ]);
 
+  // Re-load on every tab change so the header reflects recent saves.
   useEffect(() => {
+    let cancelled = false;
     async function loadStats() {
       try {
         const data = await getEngagementLayoutStats();
-        setStats([
-          { label: "Portfolios", value: data.activePortfolios.toString(), sub: "Active students", color: "from-primary-800 to-primary-900" },
-          { label: "Avg. Participation", value: `${data.averageParticipation}%`, sub: "Overall metric", color: "from-emerald-600 to-teal-700" },
-          { label: "Service Hours", value: data.serviceHours.toString(), sub: "Total tracked", color: "from-indigo-600 to-violet-700" },
-          { label: "Awards Given", value: data.totalAwards.toString(), sub: "This year", color: "from-amber-500 to-orange-600" },
+        if (cancelled) return;
+        setStats((prev) => [
+          { ...prev[0], value: `${data.participationRate}%` },
+          { ...prev[1], value: data.activeCampaigns.toString() },
+          { ...prev[2], value: data.upcomingEvents.toString() },
+          { ...prev[3], value: data.surveyResponses.toString() },
         ]);
       } catch (err) {
         console.error(err);
       }
     }
     loadStats();
-  }, []);
+    window.addEventListener("engagement:changed", loadStats);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("engagement:changed", loadStats);
+    };
+  }, [pathname]);
 
   const tabs = [
     { id: "campaigns", label: "Campaigns & Surveys", icon: Target },
     { id: "overview", label: "Overview", icon: Star },
     { id: "portfolio", label: "Student Portfolio", icon: BookOpen },
-    { id: "participation", label: "Participation", icon: Target },
+    { id: "participation", label: "Participation", icon: Users },
     { id: "service", label: "Community Service", icon: Heart },
     { id: "awards", label: "Awards", icon: Award },
     { id: "analytics", label: "Analytics", icon: BarChart3 },

@@ -1,19 +1,27 @@
 import React from "react";
 import prisma from "@/lib/prisma";
-import { getTenantProfile } from "@/app/actions/tenant";
+import { getActor, userNames } from "@/lib/ownership";
 import FinancialYearClient from "./FinancialYearClient";
 
+export const dynamic = "force-dynamic";
+
 export default async function FinancialYearPage() {
-  const tenant = await getTenantProfile();
-  
-  if (!tenant) {
-    return <div>Tenant not found</div>;
-  }
-
-  const financialYears = await prisma.financialYear.findMany({
-    where: { tenantId: tenant.id },
+  const actor = await getActor();
+  const years = await prisma.financialYear.findMany({
+    where: { tenantId: actor.tenantId },
     orderBy: { startDate: "desc" },
+    include: { _count: { select: { journalEntries: true, budgets: true } } },
   });
-
-  return <FinancialYearClient tenantId={tenant.id} financialYears={financialYears} />;
+  const names = await userNames(actor.tenantId, years.map((y) => y.createdById));
+  const financialYears = years.map((y) => ({
+    id: y.id,
+    name: y.name,
+    startDate: y.startDate.toISOString(),
+    endDate: y.endDate.toISOString(),
+    isClosed: y.isClosed,
+    entries: y._count.journalEntries,
+    budgets: y._count.budgets,
+    addedBy: y.createdById ? names.get(y.createdById) ?? null : null,
+  }));
+  return <FinancialYearClient financialYears={financialYears} />;
 }

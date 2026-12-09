@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Users, Activity, Trophy, Map, Star, Plus } from "lucide-react";
-import { getActivitiesLayoutStats } from "@/app/actions/studentLife";
+import { getActivitiesLayoutStats } from "@/app/actions/student-life/activities";
 
 export default function ActivitiesLayout({
   children,
@@ -16,8 +16,8 @@ export default function ActivitiesLayout({
   const [stats, setStats] = useState([
     { label: "Active Clubs", value: "...", sub: "Registered", color: "from-primary-800 to-primary-900" },
     { label: "Sports Teams", value: "...", sub: "Active rosters", color: "from-emerald-600 to-teal-700" },
-    { label: "Upcoming Events", value: "...", sub: "This month", color: "from-indigo-600 to-violet-700" },
-    { label: "Student Athletes", value: "...", sub: "Cleared to play", color: "from-amber-500 to-orange-600" },
+    { label: "Upcoming Events", value: "...", sub: "Next 30 days", color: "from-indigo-600 to-violet-700" },
+    { label: "Student Athletes", value: "...", sub: "In a sports team", color: "from-amber-500 to-orange-600" },
   ]);
 
   useEffect(() => {
@@ -27,15 +27,18 @@ export default function ActivitiesLayout({
         setStats([
           { label: "Active Clubs", value: data.activeClubs.toString(), sub: "Registered", color: "from-primary-800 to-primary-900" },
           { label: "Sports Teams", value: data.sportsTeams.toString(), sub: "Active rosters", color: "from-emerald-600 to-teal-700" },
-          { label: "Upcoming Events", value: data.upcomingEvents.toString(), sub: "This month", color: "from-indigo-600 to-violet-700" },
-          { label: "Student Athletes", value: data.studentAthletes.toString(), sub: "Cleared to play", color: "from-amber-500 to-orange-600" },
+          { label: "Upcoming Events", value: data.upcomingEvents.toString(), sub: "Next 30 days", color: "from-indigo-600 to-violet-700" },
+          { label: "Student Athletes", value: data.studentAthletes.toString(), sub: "In a sports team", color: "from-amber-500 to-orange-600" },
         ]);
       } catch (err) {
         console.error(err);
       }
     }
     loadStats();
-  }, []);
+    // Pages in this section dispatch "activities:changed" after a successful save/delete.
+    window.addEventListener("activities:changed", loadStats);
+    return () => window.removeEventListener("activities:changed", loadStats);
+  }, [pathname]);
 
   const tabs = [
     { id: "overview", label: "Overview", icon: Users },

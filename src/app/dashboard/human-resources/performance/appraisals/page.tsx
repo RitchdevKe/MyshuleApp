@@ -1,12 +1,9 @@
 import React, { Suspense } from "react";
 import { AppraisalsClient } from "./client";
-import { getAppraisals, getStaff } from "./actions";
+import { getAppraisalsData } from "./actions";
 
 export default async function AppraisalsPage() {
-  const [appraisals, staffMembers] = await Promise.all([
-    getAppraisals(),
-    getStaff(),
-  ]);
+  const { appraisals, staff } = await getAppraisalsData();
 
   return (
     <Suspense fallback={
@@ -14,7 +11,7 @@ export default async function AppraisalsPage() {
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-900"></div>
       </div>
     }>
-      <AppraisalsClient initialAppraisals={appraisals} staffMembers={staffMembers} />
+      <AppraisalsClient initialAppraisals={appraisals} staffMembers={staff} />
     </Suspense>
   );
 }

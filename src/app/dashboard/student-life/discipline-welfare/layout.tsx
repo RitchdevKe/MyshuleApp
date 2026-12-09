@@ -3,8 +3,8 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, FileWarning, HeartHandshake, Stethoscope, FileText, Plus } from "lucide-react";
-import { getDisciplineLayoutStats } from "@/app/actions/studentLife";
+import { BarChart3, FileWarning, HeartHandshake, Stethoscope, FileText } from "lucide-react";
+import { getDisciplineLayoutStats } from "@/app/actions/student-life/discipline";
 
 export default function DisciplineWelfareLayout({
   children,
@@ -14,28 +14,37 @@ export default function DisciplineWelfareLayout({
   const pathname = usePathname();
 
   const [stats, setStats] = useState([
-    { label: "Active Cases", value: "...", sub: "Needs attention", color: "from-primary-800 to-primary-900" },
-    { label: "Resolved", value: "...", sub: "This term", color: "from-emerald-600 to-teal-700" },
+    { label: "Active Cases", value: "...", sub: "Open now", color: "from-primary-800 to-primary-900" },
+    { label: "Resolved", value: "...", sub: "Closed cases", color: "from-emerald-600 to-teal-700" },
     { label: "Interventions", value: "...", sub: "Active plans", color: "from-indigo-600 to-violet-700" },
-    { label: "Counseling", value: "...", sub: "Sessions this week", color: "from-amber-500 to-orange-600" },
+    { label: "Counselling", value: "...", sub: "Sessions this week", color: "from-amber-500 to-orange-600" },
   ]);
 
+  // Real counts for the signed-in school; refreshed on tab change and after any save on these pages.
   useEffect(() => {
+    let cancelled = false;
     async function loadStats() {
       try {
         const data = await getDisciplineLayoutStats();
-        setStats([
-          { label: "Active Cases", value: data.activeCases.toString(), sub: "Needs attention", color: "from-primary-800 to-primary-900" },
-          { label: "Resolved", value: data.resolvedCases.toString(), sub: "This term", color: "from-emerald-600 to-teal-700" },
-          { label: "Interventions", value: data.interventions.toString(), sub: "Active plans", color: "from-indigo-600 to-violet-700" },
-          { label: "Counseling", value: data.sessions.toString(), sub: "Sessions this week", color: "from-amber-500 to-orange-600" },
+        if (cancelled) return;
+        const v = (n: number | undefined) => (data ? String(n ?? 0) : "-");
+        setStats((prev) => [
+          { ...prev[0], value: v(data?.activeCases) },
+          { ...prev[1], value: v(data?.resolvedCases) },
+          { ...prev[2], value: v(data?.interventions) },
+          { ...prev[3], value: v(data?.sessions) },
         ]);
       } catch (err) {
         console.error("Failed to load discipline stats", err);
       }
     }
     loadStats();
-  }, []);
+    window.addEventListener("discipline:changed", loadStats);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("discipline:changed", loadStats);
+    };
+  }, [pathname]);
 
   const tabs = [
     { id: "overview", label: "Overview", icon: BarChart3 },
@@ -55,7 +64,7 @@ export default function DisciplineWelfareLayout({
             Discipline & Welfare
           </h1>
           <p className="text-sm text-primary-100 font-medium mt-1">
-            Unified case management for positive/negative behavior, interventions, and support.
+            Discipline cases, support interventions and confidential counselling for your school.
           </p>
         </div>
         
@@ -70,7 +79,7 @@ export default function DisciplineWelfareLayout({
         </div>
       </div>
 
-      {/* Dynamic Tab Navigation - Styled according to user request */}
+      {/* Tab navigation */}
       <div className="flex space-x-2 bg-white/40 p-1.5 rounded-2xl overflow-x-auto border border-white/60 backdrop-blur-md shadow-sm hide-scrollbar">
         {tabs.map((tab) => {
           const Icon = tab.icon;

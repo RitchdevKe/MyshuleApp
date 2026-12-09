@@ -9,7 +9,7 @@ export default async function FeesBillingLayout({ children }: { children: React.
   
   // Calculate top bar metrics
   const invoices = await prisma.invoice.aggregate({
-    where: { tenantId },
+    where: { tenantId, status: { not: "CANCELLED" } },
     _sum: {
       totalAmount: true,
       amountPaid: true,

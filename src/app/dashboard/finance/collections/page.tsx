@@ -1,14 +1,5 @@
-"use client";
-
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { redirect } from "next/navigation";
 
 export default function CollectionsPage() {
-  const router = useRouter();
-  
-  useEffect(() => {
-    router.replace('/dashboard/finance/collections/payments-receipts');
-  }, [router]);
-  
-  return null;
+  redirect("/dashboard/finance/collections/payments-receipts");
 }

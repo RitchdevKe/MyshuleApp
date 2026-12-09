@@ -24,10 +24,13 @@ export default function WelfareLayout({ children }: { children: React.ReactNode 
             <p className="text-sm font-medium mt-1 text-primary-100">Manage employee benefits, health programs, and handle workplace grievances.</p>
           </div>
           <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white rounded-xl font-bold text-sm transition-all shadow-sm">
+            <a
+              href="/dashboard/human-resources/welfare/grievances?new=1"
+              className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white rounded-xl font-bold text-sm transition-all shadow-sm"
+            >
               <Plus className="w-4 h-4" />
               File Grievance
-            </button>
+            </a>
           </div>
         </div>
 

@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LineChart, BarChart2, TrendingDown, FileBox, Download } from "lucide-react";
+import { LineChart, BarChart2, TrendingDown, FileBox, Printer, Scale, CalendarRange, School, ShieldCheck } from "lucide-react";
 
 export default function FinancialReportsLayout({
   children,
@@ -16,7 +16,11 @@ export default function FinancialReportsLayout({
     { id: "income-statement", label: "Income Statement", icon: LineChart },
     { id: "balance-sheet", label: "Balance Sheet", icon: BarChart2 },
     { id: "cash-flow-statement", label: "Cash Flow", icon: TrendingDown },
-    { id: "custom-reports", label: "Custom Reports", icon: FileBox },
+    { id: "standard", label: "Trial Balance", icon: Scale },
+    { id: "management", label: "Management", icon: CalendarRange },
+    { id: "school-reports", label: "Fees by Class", icon: School },
+    { id: "compliance", label: "Compliance", icon: ShieldCheck },
+    { id: "custom-reports", label: "Saved Reports", icon: FileBox },
   ];
 
   return (
@@ -34,8 +38,8 @@ export default function FinancialReportsLayout({
         </div>
         
         <div className="flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-secondary-500 rounded-xl hover:bg-secondary-600 transition-colors shadow-md shadow-secondary-500/20">
-            <Download className="w-4 h-4" /> Export Period Report
+          <button onClick={() => window.print()} className="flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-secondary-500 rounded-xl hover:bg-secondary-600 transition-colors shadow-md shadow-secondary-500/20 print:hidden">
+            <Printer className="w-4 h-4" /> Print this report
           </button>
         </div>
       </div>

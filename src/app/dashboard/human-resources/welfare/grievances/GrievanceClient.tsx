@@ -1,327 +1,426 @@
 "use client";
 
-import React, { useState } from "react";
-import { Search, Filter, MessageSquareWarning, AlertCircle, AlertTriangle, ShieldCheck, Clock, CheckCircle2, Plus, X, Trash2 } from "lucide-react";
-import { createGrievance, updateGrievance, deleteGrievance } from "./actions";
+import React, { useMemo, useRef, useState, useTransition } from "react";
+import { Search, MessageSquareWarning, ShieldCheck, Plus, X, Trash2, Edit, UserCheck, CheckCircle2, AlertCircle, RotateCcw, EyeOff } from "lucide-react";
+import { createGrievance, updateGrievance, deleteGrievance, assignGrievance, resolveGrievance, reopenGrievance } from "./actions";
 
-export default function GrievanceClient({ initialGrievances, tenantId, stats, staffMembers }: any) {
-  const [grievances, setGrievances] = useState(initialGrievances);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingGrievance, setEditingGrievance] = useState<any>(null);
-  
-  // Form state
-  const [isAnonymous, setIsAnonymous] = useState(false);
-  const [staffId, setStaffId] = useState("");
-  const [subject, setSubject] = useState("");
-  const [category, setCategory] = useState("Workplace Safety");
-  const [severity, setSeverity] = useState("Medium");
-  const [status, setStatus] = useState("Open");
+export type GrievanceRow = {
+  id: string;
+  isAnonymous: boolean;
+  staffId: string | null;
+  reporter: string | null;
+  subject: string;
+  category: string;
+  severity: string;
+  status: string;
+  createdAt: string;
+  assignee: { id: string; name: string } | null;
+  resolution: { note: string; at: string } | null;
+};
+type StaffOption = { id: string; firstName: string; lastName: string };
 
-  const [isSubmitting, setIsSubmitting] = useState(false);
+const CATEGORIES = ["Workplace Safety", "Harassment", "Discrimination", "Compensation", "Management", "Working Conditions", "Workload", "Other"];
+const SEVERITIES = ["Low", "Medium", "High"];
+const inputCls = "w-full px-4 py-2 bg-slate-50 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500";
 
-  const resetForm = () => {
-    setIsAnonymous(false);
-    setStaffId("");
-    setSubject("");
-    setCategory("Workplace Safety");
-    setSeverity("Medium");
-    setStatus("Open");
-    setEditingGrievance(null);
+type ActionKind = "assign" | "resolve" | "reopen";
+
+export default function GrievanceClient({ initialRows, staffMembers, openNew }: { initialRows: GrievanceRow[]; staffMembers: StaffOption[]; openNew: boolean }) {
+  const [rows, setRows] = useState(initialRows);
+  const [isPending, startTransition] = useTransition();
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const blank = { isAnonymous: false, staffId: "", subject: "", category: "Workplace Safety", severity: "Medium" };
+  const [formOpen, setFormOpen] = useState(openNew);
+  const [editing, setEditing] = useState<GrievanceRow | null>(null);
+  const [form, setForm] = useState(blank);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+
+  const [action, setAction] = useState<null | { kind: ActionKind; row: GrievanceRow }>(null);
+  const [actionValue, setActionValue] = useState("");
+  const [actionError, setActionError] = useState("");
+
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flash = (ok: boolean, text: string) => {
+    setNotice({ ok, text });
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), 6000);
   };
 
-  const openModal = (g?: any) => {
-    if (g) {
-      setEditingGrievance(g);
-      setIsAnonymous(g.isAnonymous);
-      setStaffId(g.staffId || "");
-      setSubject(g.subject);
-      setCategory(g.category);
-      setSeverity(g.severity);
-      setStatus(g.status);
-    } else {
-      resetForm();
-    }
-    setIsModalOpen(true);
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter(
+      (g) =>
+        (statusFilter === "All" || g.status === statusFilter) &&
+        (!q || g.subject.toLowerCase().includes(q) || g.category.toLowerCase().includes(q) || (g.reporter ?? "").toLowerCase().includes(q) || (g.assignee?.name ?? "").toLowerCase().includes(q)),
+    );
+  }, [rows, search, statusFilter]);
+
+  const openForm = (g?: GrievanceRow) => {
+    setFieldErrors({});
+    setFormError("");
+    setEditing(g ?? null);
+    setForm(g ? { isAnonymous: g.isAnonymous, staffId: g.staffId ?? "", subject: g.subject, category: g.category, severity: g.severity } : blank);
+    setFormOpen(true);
   };
 
-  const closeModal = () => {
-    setIsModalOpen(false);
-    resetForm();
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submitForm = (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
-    
-    const data = {
-      isAnonymous,
-      staffId: isAnonymous ? null : staffId,
-      subject,
-      category,
-      severity,
-      status,
-    };
-
-    try {
-      if (editingGrievance) {
-        await updateGrievance(editingGrievance.id, data);
-        setGrievances(grievances.map((g: any) => g.id === editingGrievance.id ? { ...g, ...data, staff: isAnonymous ? null : staffMembers.find((s:any) => s.id === staffId) } : g));
+    setFieldErrors({});
+    setFormError("");
+    const input = { ...form, staffId: form.isAnonymous ? null : form.staffId };
+    startTransition(async () => {
+      if (editing) {
+        const res = await updateGrievance(editing.id, input);
+        if (!res.success) {
+          setFormError(res.error);
+          setFieldErrors(res.fieldErrors ?? {});
+          return;
+        }
+        setRows((list) =>
+          list.map((g) =>
+            g.id === editing.id
+              ? { ...g, subject: form.subject.trim(), category: form.category, severity: form.severity, ...(form.isAnonymous ? { isAnonymous: true, staffId: null, reporter: null } : {}) }
+              : g,
+          ),
+        );
+        flash(true, "Grievance updated.");
       } else {
-        await createGrievance(tenantId, data);
-        // Normally we'd rely on server revalidation to refresh data, 
-        // but for immediate UI feedback we could also just refresh the page.
-        window.location.reload(); 
+        const res = await createGrievance(input);
+        if (!res.success) {
+          setFormError(res.error);
+          setFieldErrors(res.fieldErrors ?? {});
+          return;
+        }
+        const s = staffMembers.find((x) => x.id === form.staffId);
+        setRows((list) => [
+          {
+            id: res.data!.id,
+            isAnonymous: form.isAnonymous,
+            staffId: form.isAnonymous ? null : form.staffId,
+            reporter: form.isAnonymous || !s ? null : `${s.firstName} ${s.lastName}`,
+            subject: form.subject.trim(),
+            category: form.category,
+            severity: form.severity,
+            status: "Open",
+            createdAt: res.data!.createdAt,
+            assignee: null,
+            resolution: null,
+          },
+          ...list,
+        ]);
+        flash(true, "Grievance logged.");
       }
-      closeModal();
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setIsSubmitting(false);
-    }
+      setFormOpen(false);
+    });
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this grievance?")) return;
-    try {
-      await deleteGrievance(id);
-      setGrievances(grievances.filter((g: any) => g.id !== id));
-    } catch (error) {
-      console.error(error);
-    }
+  const openAction = (kind: ActionKind, row: GrievanceRow) => {
+    setAction({ kind, row });
+    setActionValue(kind === "assign" ? row.assignee?.id ?? "" : "");
+    setActionError("");
   };
+
+  const submitAction = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!action) return;
+    const { kind, row } = action;
+    setActionError("");
+    startTransition(async () => {
+      if (kind === "assign") {
+        const res = await assignGrievance(row.id, actionValue);
+        if (!res.success) return setActionError(res.error);
+        setRows((list) => list.map((g) => (g.id === row.id ? { ...g, status: "Investigating", assignee: { id: actionValue, name: res.data!.assigneeName } } : g)));
+        flash(true, `Assigned to ${res.data!.assigneeName}; status is now Investigating.`);
+      } else if (kind === "resolve") {
+        const res = await resolveGrievance(row.id, actionValue);
+        if (!res.success) return setActionError(res.error);
+        setRows((list) => list.map((g) => (g.id === row.id ? { ...g, status: "Resolved", resolution: { note: actionValue.trim(), at: new Date().toISOString() } } : g)));
+        flash(true, "Grievance resolved.");
+      } else {
+        const res = await reopenGrievance(row.id, actionValue);
+        if (!res.success) return setActionError(res.error);
+        setRows((list) => list.map((g) => (g.id === row.id ? { ...g, status: res.data!.status, resolution: null } : g)));
+        flash(true, `Grievance reopened (${res.data!.status}).`);
+      }
+      setAction(null);
+    });
+  };
+
+  const handleDelete = (g: GrievanceRow) => {
+    if (!confirm("Delete this grievance? Only do this if it was logged in error.")) return;
+    startTransition(async () => {
+      const res = await deleteGrievance(g.id);
+      if (!res.success) return flash(false, res.error);
+      setRows((list) => list.filter((x) => x.id !== g.id));
+      flash(true, "Grievance deleted.");
+    });
+  };
+
+  const count = (s: string) => rows.filter((g) => g.status === s).length;
 
   return (
     <div className="space-y-6">
+      {notice && (
+        <div className={`flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-bold ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
+          {notice.ok ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+          {notice.text}
+        </div>
+      )}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
-           <div className="flex items-center gap-4">
-              <div className="p-3 bg-primary-50 text-primary-600 rounded-2xl hidden md:block">
-                 <MessageSquareWarning className="w-6 h-6" />
-              </div>
-              <div>
-                 <h2 className="text-lg font-black text-slate-800">Grievance Resolution</h2>
-                 <p className="text-sm font-medium text-slate-500">Track, investigate, and resolve employee complaints and workplace issues.</p>
-              </div>
-           </div>
-           <div className="flex gap-4">
-              <div className="text-center px-4 border-r border-slate-200">
-                 <p className="text-2xl font-black text-slate-800">{stats.openCount}</p>
-                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Open</p>
-              </div>
-              <div className="text-center px-4 border-r border-slate-200">
-                 <p className="text-2xl font-black text-amber-600">{stats.investigatingCount}</p>
-                 <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Investigating</p>
-              </div>
-              <div className="text-center px-4">
-                 <p className="text-2xl font-black text-emerald-600">{stats.resolvedCount}</p>
-                 <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider">Resolved</p>
-              </div>
-           </div>
+          <div className="flex items-center gap-4">
+            <div className="p-3 bg-primary-50 text-primary-600 rounded-2xl hidden md:block">
+              <MessageSquareWarning className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-black text-slate-800">Grievance Resolution</h2>
+              <p className="text-sm font-medium text-slate-500">Log, assign an investigator, and resolve with a note. Anonymous reports never show the reporter.</p>
+            </div>
+          </div>
+          <div className="flex gap-4">
+            <Stat value={count("Open")} label="Open" tone="text-slate-800" />
+            <Stat value={count("Investigating")} label="Investigating" tone="text-amber-600" />
+            <Stat value={count("Resolved")} label="Resolved" tone="text-emerald-600" last />
+          </div>
         </div>
 
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4">
-           <div className="flex items-center gap-2 w-full md:w-auto relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input type="text" placeholder="Search grievances..." className="w-full md:w-80 pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
-           </div>
-           <div className="flex gap-2">
-              <button 
-                onClick={() => openModal()}
-                className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl font-bold text-sm transition-all shadow-sm"
-              >
-                 <Plus className="w-4 h-4" />
-                 New Grievance
-              </button>
-           </div>
+          <div className="flex items-center gap-2 w-full md:w-auto relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search grievances..."
+              className="w-full md:w-80 pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
+            />
+          </div>
+          <div className="flex gap-2">
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter by status" className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm">
+              <option value="All">All statuses</option>
+              <option>Open</option>
+              <option>Investigating</option>
+              <option>Resolved</option>
+            </select>
+            <button onClick={() => openForm()} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm">
+              <Plus className="w-4 h-4" />
+              New Grievance
+            </button>
+          </div>
         </div>
-        
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50/50">
-                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">ID & Date</th>
-                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Reporter</th>
-                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Subject & Category</th>
-                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Severity</th>
-                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Status</th>
-                <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {grievances.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
-                    No grievances found.
-                  </td>
+          {filtered.length === 0 ? (
+            <div className="p-8 text-center text-slate-500 font-medium">{rows.length === 0 ? "No grievances logged." : "No grievances match your search or filter."}</div>
+          ) : (
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50/50">
+                  <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Date</th>
+                  <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Reporter</th>
+                  <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Subject & Category</th>
+                  <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Severity</th>
+                  <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider">Status / Investigator</th>
+                  <th className="py-4 px-6 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
                 </tr>
-              ) : (
-                grievances.map((g: any) => (
-                  <tr key={g.id} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="py-4 px-6">
-                      <span className="font-bold text-slate-700 text-sm">{g.id.slice(0,8)}</span>
-                      <p className="text-[10px] font-bold text-slate-400 mt-0.5">{new Date(g.createdAt).toLocaleDateString()}</p>
-                    </td>
-                    <td className="py-4 px-6">
-                      <span className={`font-bold text-sm ${g.isAnonymous ? 'text-slate-400 italic' : 'text-slate-800'}`}>
-                        {g.isAnonymous ? 'Anonymous' : (g.staff ? `${g.staff.firstName} ${g.staff.lastName}` : 'Unknown')}
-                      </span>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filtered.map((g) => (
+                  <tr key={g.id} data-row={g.subject} className="hover:bg-slate-50/50 transition-colors align-top">
+                    <td className="py-4 px-6 text-sm font-bold text-slate-700">{new Date(g.createdAt).toLocaleDateString("en-KE")}</td>
+                    <td className="py-4 px-6 text-sm">
+                      {g.isAnonymous ? (
+                        <span className="inline-flex items-center gap-1 text-slate-500 font-bold">
+                          <EyeOff className="w-3.5 h-3.5" /> Anonymous
+                        </span>
+                      ) : (
+                        <span className="font-bold text-slate-800">{g.reporter ?? "Unknown"}</span>
+                      )}
                     </td>
                     <td className="py-4 px-6">
                       <p className="font-bold text-slate-800 text-sm">{g.subject}</p>
-                      <p className="text-xs text-slate-500 font-medium">{g.category}</p>
+                      <p className="text-xs text-slate-500">{g.category}</p>
+                      {g.resolution && <p className="text-xs text-emerald-700 mt-1 max-w-xs">Resolution: {g.resolution.note}</p>}
                     </td>
                     <td className="py-4 px-6">
-                      <span className={`inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-black uppercase tracking-wider rounded-md ${
-                        g.severity === 'High' ? 'bg-rose-50 text-rose-600' : 
-                        g.severity === 'Medium' ? 'bg-amber-50 text-amber-600' : 
-                        'bg-slate-100 text-slate-600'
-                      }`}>
-                        {g.severity === 'High' && <AlertCircle className="w-3 h-3" />}
-                        {g.severity === 'Medium' && <AlertTriangle className="w-3 h-3" />}
-                        {g.severity}
-                      </span>
+                      <span className={`px-2 py-1 text-[10px] font-black uppercase rounded-md ${g.severity === "High" ? "bg-rose-50 text-rose-600" : g.severity === "Medium" ? "bg-amber-50 text-amber-600" : "bg-slate-100 text-slate-600"}`}>{g.severity}</span>
                     </td>
                     <td className="py-4 px-6">
-                      <span className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg ${
-                        g.status === 'Resolved' ? 'bg-emerald-50 text-emerald-600' : 
-                        g.status === 'Investigating' ? 'bg-amber-50 text-amber-600' : 
-                        'bg-blue-50 text-blue-600'
-                      }`}>
-                        {g.status === 'Resolved' && <CheckCircle2 className="w-3.5 h-3.5" />}
-                        {g.status === 'Investigating' && <Search className="w-3.5 h-3.5" />}
-                        {g.status === 'Open' && <AlertCircle className="w-3.5 h-3.5" />}
-                        {g.status}
-                      </span>
+                      <span className={`px-3 py-1 text-xs font-bold rounded-lg ${g.status === "Resolved" ? "bg-emerald-50 text-emerald-600" : g.status === "Investigating" ? "bg-amber-50 text-amber-600" : "bg-blue-50 text-blue-600"}`}>{g.status}</span>
+                      <p className="text-[11px] text-slate-500 mt-1">{g.assignee ? `Investigator: ${g.assignee.name}` : "Not assigned"}</p>
                     </td>
                     <td className="py-4 px-6 text-right">
-                       <button onClick={() => openModal(g)} className="text-sm font-bold text-primary-600 hover:text-primary-800 hover:bg-primary-50 px-3 py-1.5 rounded-lg transition-colors mr-2">Edit</button>
-                       <button onClick={() => handleDelete(g.id)} className="text-sm font-bold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors"><Trash2 className="w-4 h-4 inline"/></button>
+                      <div className="flex justify-end gap-1">
+                        {g.status !== "Resolved" ? (
+                          <>
+                            <IconBtn title={g.assignee ? "Reassign" : "Assign investigator"} onClick={() => openAction("assign", g)} tone="text-amber-600 hover:bg-amber-50">
+                              <UserCheck className="w-4 h-4" />
+                            </IconBtn>
+                            <IconBtn title="Resolve" onClick={() => openAction("resolve", g)} tone="text-emerald-600 hover:bg-emerald-50">
+                              <ShieldCheck className="w-4 h-4" />
+                            </IconBtn>
+                            <IconBtn title="Edit" onClick={() => openForm(g)} tone="text-primary-600 hover:bg-primary-50">
+                              <Edit className="w-4 h-4" />
+                            </IconBtn>
+                          </>
+                        ) : (
+                          <IconBtn title="Reopen" onClick={() => openAction("reopen", g)} tone="text-slate-600 hover:bg-slate-100">
+                            <RotateCcw className="w-4 h-4" />
+                          </IconBtn>
+                        )}
+                        {g.status === "Open" && (
+                          <IconBtn title="Delete" onClick={() => handleDelete(g)} tone="text-rose-600 hover:bg-rose-50">
+                            <Trash2 className="w-4 h-4" />
+                          </IconBtn>
+                        )}
+                      </div>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
 
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl shadow-xl w-full max-w-lg overflow-hidden border border-slate-200">
-            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-              <h3 className="text-lg font-bold text-slate-800">{editingGrievance ? "Edit Grievance" : "New Grievance"}</h3>
-              <button onClick={closeModal} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
-                <X className="w-5 h-5" />
+      {formOpen && (
+        <Modal title={editing ? "Edit Grievance" : "Log Grievance"} onClose={() => setFormOpen(false)}>
+          <form onSubmit={submitForm} noValidate className="p-6 space-y-4">
+            {formError && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{formError}</p>}
+            <label className="flex items-center gap-2 text-sm font-bold text-slate-700">
+              <input
+                type="checkbox"
+                name="isAnonymous"
+                checked={form.isAnonymous}
+                disabled={!!editing?.isAnonymous}
+                onChange={(e) => setForm({ ...form, isAnonymous: e.target.checked, staffId: e.target.checked ? "" : form.staffId })}
+              />
+              Anonymous (the reporter is not recorded)
+            </label>
+            {!form.isAnonymous && (
+              <Field label="Raised by" error={fieldErrors.staffId}>
+                <select name="staffId" disabled={!!editing} value={form.staffId} onChange={(e) => setForm({ ...form, staffId: e.target.value })} className={`${inputCls} ${fieldErrors.staffId ? "border-rose-400" : "border-slate-200"}`}>
+                  <option value="">Select a staff member</option>
+                  {staffMembers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.firstName} {s.lastName}
+                    </option>
+                  ))}
+                  {editing?.staffId && !staffMembers.some((s) => s.id === editing.staffId) && <option value={editing.staffId}>{editing.reporter}</option>}
+                </select>
+              </Field>
+            )}
+            <Field label="Subject / Description" error={fieldErrors.subject}>
+              <textarea name="subject" rows={3} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} className={`${inputCls} ${fieldErrors.subject ? "border-rose-400" : "border-slate-200"}`} />
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Category" error={fieldErrors.category}>
+                <select name="category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className={`${inputCls} border-slate-200`}>
+                  {CATEGORIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Severity" error={fieldErrors.severity}>
+                <select name="severity" value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })} className={`${inputCls} border-slate-200`}>
+                  {SEVERITIES.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div className="pt-2 flex justify-end gap-3">
+              <button type="button" onClick={() => setFormOpen(false)} className="px-5 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50 border border-slate-200 rounded-xl">
+                Cancel
+              </button>
+              <button type="submit" disabled={isPending} className="px-5 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-60 rounded-xl">
+                {isPending ? "Saving..." : editing ? "Save Changes" : "Log Grievance"}
               </button>
             </div>
-            
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
-              <div>
-                <label className="flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer">
-                  <input 
-                    type="checkbox" 
-                    checked={isAnonymous} 
-                    onChange={(e) => setIsAnonymous(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500"
-                  />
-                  Submit Anonymously
-                </label>
-              </div>
-
-              {!isAnonymous && (
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1">Staff Member</label>
-                  <select 
-                    value={staffId} 
-                    onChange={(e) => setStaffId(e.target.value)}
-                    required={!isAnonymous}
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all"
-                  >
-                    <option value="">Select Staff...</option>
-                    {staffMembers.map((s: any) => (
-                      <option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">Subject</label>
-                <input 
-                  type="text" 
-                  value={subject} 
-                  onChange={(e) => setSubject(e.target.value)}
-                  required
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all"
-                  placeholder="e.g. Unsafe walkway in South Wing"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1">Category</label>
-                  <select 
-                    value={category} 
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all"
-                  >
-                    <option value="Workplace Safety">Workplace Safety</option>
-                    <option value="Management/Policy">Management/Policy</option>
-                    <option value="Facilities">Facilities</option>
-                    <option value="Harassment">Harassment</option>
-                    <option value="Finance/Payroll">Finance/Payroll</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1">Severity</label>
-                  <select 
-                    value={severity} 
-                    onChange={(e) => setSeverity(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all"
-                  >
-                    <option value="Low">Low</option>
-                    <option value="Medium">Medium</option>
-                    <option value="High">High</option>
-                  </select>
-                </div>
-              </div>
-
-              {editingGrievance && (
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1">Status</label>
-                  <select 
-                    value={status} 
-                    onChange={(e) => setStatus(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all"
-                  >
-                    <option value="Open">Open</option>
-                    <option value="Investigating">Investigating</option>
-                    <option value="Resolved">Resolved</option>
-                  </select>
-                </div>
-              )}
-
-              <div className="pt-4 flex justify-end gap-3">
-                <button 
-                  type="button" 
-                  onClick={closeModal}
-                  className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 border border-slate-200 rounded-xl transition-all"
-                >
-                  Cancel
-                </button>
-                <button 
-                  type="submit" 
-                  disabled={isSubmitting}
-                  className="px-5 py-2.5 text-sm font-bold text-white bg-primary-600 hover:bg-primary-700 rounded-xl transition-all disabled:opacity-50"
-                >
-                  {isSubmitting ? "Saving..." : "Save Grievance"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </Modal>
       )}
+
+      {action && (
+        <Modal title={action.kind === "assign" ? "Assign Investigator" : action.kind === "resolve" ? "Resolve Grievance" : "Reopen Grievance"} onClose={() => setAction(null)}>
+          <form onSubmit={submitAction} noValidate className="p-6 space-y-4">
+            <p className="text-sm text-slate-600">{action.row.subject}</p>
+            {action.kind === "assign" ? (
+              <Field label="Investigator" error={actionError}>
+                <select name="assignee" value={actionValue} onChange={(e) => setActionValue(e.target.value)} className={`${inputCls} ${actionError ? "border-rose-400" : "border-slate-200"}`}>
+                  <option value="">Select a staff member</option>
+                  {staffMembers
+                    .filter((s) => s.id !== action.row.staffId)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.firstName} {s.lastName}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            ) : (
+              <Field label={action.kind === "resolve" ? "Resolution note" : "Reason for reopening"} error={actionError}>
+                <textarea name="note" rows={4} value={actionValue} onChange={(e) => setActionValue(e.target.value)} className={`${inputCls} ${actionError ? "border-rose-400" : "border-slate-200"}`} />
+              </Field>
+            )}
+            <div className="pt-2 flex justify-end gap-3">
+              <button type="button" onClick={() => setAction(null)} className="px-5 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50 border border-slate-200 rounded-xl">
+                Cancel
+              </button>
+              <button type="submit" disabled={isPending} className="px-5 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-60 rounded-xl">
+                {isPending ? "Saving..." : action.kind === "assign" ? "Assign" : action.kind === "resolve" ? "Mark Resolved" : "Reopen"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function Stat({ value, label, tone, last }: { value: number; label: string; tone: string; last?: boolean }) {
+  return (
+    <div className={`text-center px-4 ${last ? "" : "border-r border-slate-200"}`}>
+      <p className={`text-2xl font-black ${tone}`}>{value}</p>
+      <p className={`text-[10px] font-bold uppercase tracking-wider ${tone === "text-slate-800" ? "text-slate-400" : tone}`}>{label}</p>
+    </div>
+  );
+}
+
+function IconBtn({ title, onClick, tone, children }: { title: string; onClick: () => void; tone: string; children: React.ReactNode }) {
+  return (
+    <button onClick={onClick} title={title} aria-label={title} className={`p-2 rounded-lg transition-colors ${tone}`}>
+      {children}
+    </button>
+  );
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
+        <div className="p-6 border-b border-slate-100 flex justify-between items-center">
+          <h3 className="text-lg font-bold text-slate-800">{title}</h3>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Close">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="block text-sm font-bold text-slate-700 mb-1">{label}</label>
+      {children}
+      {error && <p className="text-xs font-bold text-rose-600 mt-1">{error}</p>}
     </div>
   );
 }

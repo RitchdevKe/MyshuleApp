@@ -1,182 +1,233 @@
 "use server";
 
-import prisma from '@/lib/prisma';
-import { revalidatePath } from 'next/cache';
+import prisma from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
+import { getActor, stampCreate, stampUpdate, audit, type Actor } from "@/lib/ownership";
+import { postPayrollRun, postPayrollPayment, reverseSource, LedgerError } from "@/lib/ledger";
+import { computePayslip, runTotals, type PayslipBreakdown } from "../_lib/statutory";
 
-export async function getActiveStaffCount() {
-  try {
-    const count = await prisma.staff.count({
-      where: { status: 'ACTIVE' }
+export type Result = {
+  success: true;
+  id?: string;
+  generated?: number;
+  skipped?: number;
+  entryNumber?: string;
+  totals?: { gross: number; deductions: number; net: number };
+} | { success: false; error: string; field?: string };
+const TX = { maxWait: 15000, timeout: 30000 };
+
+type Tx = Prisma.TransactionClient;
+
+function parseDate(s: string) {
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+async function periodTaken(tenantId: string, period: string, exceptId?: string) {
+  return !!(await prisma.payrollRun.findFirst({
+    where: { tenantId, period: { equals: period, mode: "insensitive" }, status: { not: "Cancelled" }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    select: { id: true },
+  }));
+}
+
+/** Writes one payslip per active staff member on a salary structure. Returns counts. */
+async function generatePayslips(tx: Tx, actor: Actor, runId: string, payDate: Date) {
+  const [staff, rules, activeCount] = await Promise.all([
+    tx.staff.findMany({
+      where: { tenantId: actor.tenantId, status: "ACTIVE", salaryStructureId: { not: null }, hireDate: { lte: payDate } },
+      select: { id: true, basicSalary: true, salaryStructure: { select: { baseRangeMin: true, name: true } } },
+    }),
+    tx.deduction.findMany({ where: { tenantId: actor.tenantId }, select: { name: true, type: true, amount: true, percentage: true } }),
+    tx.staff.count({ where: { tenantId: actor.tenantId, status: "ACTIVE" } }),
+  ]);
+  const rows = staff
+    .filter((s) => s.salaryStructure)
+    .map((s) => {
+      // The staff member's own basic salary; the structure minimum only when none is set.
+      const own = s.basicSalary != null && s.basicSalary > 0;
+      const b = computePayslip(own ? s.basicSalary! : s.salaryStructure!.baseRangeMin, rules);
+      return {
+        tenantId: actor.tenantId,
+        ...stampCreate(actor),
+        payrollRunId: runId,
+        staffId: s.id,
+        basicPay: b.basic,
+        allowances: b.allowances,
+        deductions: b.totalDeductions,
+        netPay: b.net,
+        breakdown: { ...b, structure: s.salaryStructure!.name, salarySource: own ? "staff" : "structure-minimum" } as unknown as Prisma.InputJsonValue,
+        status: "Generated",
+      };
     });
-    return count;
-  } catch (error) {
-    console.error("Error fetching staff count:", error);
-    return 150; // fallback if DB is empty or fails
+  if (rows.length) await tx.payslip.createMany({ data: rows });
+  const sum = (k: "basicPay" | "allowances" | "deductions" | "netPay") => Math.round(rows.reduce((s, r) => s + r[k], 0) * 100) / 100;
+  return {
+    generated: rows.length,
+    skipped: activeCount - rows.length,
+    totals: { gross: Math.round((sum("basicPay") + sum("allowances")) * 100) / 100, deductions: sum("deductions"), net: sum("netPay") },
+  };
+}
+
+function failure(e: unknown, fallback: string): Result {
+  if (e instanceof LedgerError) return { success: false, error: e.message };
+  console.error(fallback, e);
+  return { success: false, error: fallback };
+}
+
+export async function createPayrollRun(input: { period: string; date: string }): Promise<Result> {
+  const actor = await getActor();
+  const period = (input.period ?? "").trim();
+  const date = parseDate(input.date);
+  if (!period) return { success: false, field: "period", error: "Period is required, e.g. November 2026." };
+  if (period.length > 60) return { success: false, field: "period", error: "Period is too long." };
+  if (!date) return { success: false, field: "date", error: "Choose a valid pay date." };
+  try {
+    if (await periodTaken(actor.tenantId, period)) return { success: false, field: "period", error: `A payroll run for "${period}" already exists. Cancel it first or use another period.` };
+    const out = await prisma.$transaction(async (tx) => {
+      const run = await tx.payrollRun.create({ data: { tenantId: actor.tenantId, ...stampCreate(actor), period, date, status: "Draft" } });
+      const counts = await generatePayslips(tx, actor, run.id, date);
+      if (!counts.generated) throw new LedgerError("No active staff are on a salary structure, so there is nobody to pay. Assign staff under Salary Structures first.");
+      return { id: run.id, ...counts };
+    }, TX);
+    await audit(actor, "CREATE", "PayrollRun", out.id, { period, generated: out.generated, skipped: out.skipped });
+    return { success: true, ...out };
+  } catch (e) {
+    return failure(e, "Could not create the payroll run.");
   }
 }
 
-export async function getPayrollRuns() {
-  try {
-    const runs = await prisma.payrollRun.findMany({
-      include: {
-        payslips: true
-      },
-      orderBy: {
-        createdAt: 'desc'
-      }
-    });
+async function draftRun(tenantId: string, id: string) {
+  const run = await prisma.payrollRun.findFirst({ where: { id, tenantId }, select: { id: true, period: true, date: true, status: true } });
+  if (!run) return { error: { success: false as const, error: "Payroll run not found." } };
+  if (run.status !== "Draft") return { error: { success: false as const, error: `This run is ${run.status}; only Draft runs can be changed.` } };
+  return { run };
+}
 
-    return runs.map((run) => ({
-      id: run.id,
-      period: run.period,
-      date: run.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      employees: run.payslips.length,
-      total: run.payslips.reduce((sum, ps) => sum + ps.netPay, 0),
-      status: run.status as 'Draft' | 'Completed',
-    }));
-  } catch (error) {
-    console.error("Error fetching payroll runs:", error);
-    return null; // return null to indicate failure so we can fallback to local state
+export async function updatePayrollRun(id: string, input: { period: string; date: string }): Promise<Result> {
+  const actor = await getActor();
+  const period = (input.period ?? "").trim();
+  const date = parseDate(input.date);
+  if (!period) return { success: false, field: "period", error: "Period is required." };
+  if (!date) return { success: false, field: "date", error: "Choose a valid pay date." };
+  try {
+    const { error } = await draftRun(actor.tenantId, id);
+    if (error) return error;
+    if (await periodTaken(actor.tenantId, period, id)) return { success: false, field: "period", error: `A payroll run for "${period}" already exists.` };
+    const n = await prisma.payrollRun.updateMany({ where: { id, tenantId: actor.tenantId, status: "Draft" }, data: { period, date, ...stampUpdate(actor) } });
+    if (!n.count) return { success: false, error: "This run was approved by someone else. Refresh the page." };
+    await audit(actor, "UPDATE", "PayrollRun", id, { period, date: input.date });
+    return { success: true, id };
+  } catch (e) {
+    return failure(e, "Could not update the payroll run.");
   }
 }
 
-export async function createPayrollRun(data: { period: string; employees: number; total: number; status: 'Draft' | 'Completed' }) {
+/** Re-computes every payslip of a Draft run from current structures, staff and rules. */
+export async function regeneratePayslips(id: string): Promise<Result> {
+  const actor = await getActor();
   try {
-    let tenant = await prisma.tenant.findFirst();
-    if (!tenant) {
-      tenant = await prisma.tenant.create({
-        data: {
-          name: "Default Tenant",
-          domainPrefix: "default",
-        }
-      });
-    }
-
-    // Ensure we have at least one staff
-    let staff = await prisma.staff.findFirst({ where: { tenantId: tenant.id } });
-    if (!staff) {
-      // Create a dummy user
-      let user = await prisma.user.findFirst();
-      if (!user) {
-         user = await prisma.user.create({
-           data: {
-             email: "dummy@staff.com",
-             passwordHash: "dummy",
-           }
-         });
-      }
-
-      staff = await prisma.staff.create({
-        data: {
-          tenantId: tenant.id,
-          userId: user.id,
-          employeeNumber: "EMP001",
-          firstName: "Dummy",
-          lastName: "Staff",
-          jobTitle: "Staff",
-          department: "ACADEMICS", // assuming it's a valid enum. Wait, what if it's not? Let's use a safe fallback or just not do it if it fails.
-          hireDate: new Date(),
-        }
-      });
-    }
-
-    const run = await prisma.payrollRun.create({
-      data: {
-        tenantId: tenant.id,
-        period: data.period,
-        date: new Date(),
-        status: data.status,
-      }
-    });
-
-    if (data.employees > 0) {
-      const avgPay = data.total / data.employees;
-      const payslipsData = Array.from({ length: data.employees }).map(() => ({
-        tenantId: tenant.id,
-        payrollRunId: run.id,
-        staffId: staff!.id,
-        basicPay: avgPay,
-        allowances: 0,
-        deductions: 0,
-        netPay: avgPay,
-        status: "Generated"
-      }));
-
-      await prisma.payslip.createMany({
-        data: payslipsData
-      });
-    }
-
-    revalidatePath('/dashboard/human-resources/payroll/runs');
-    return { success: true, id: run.id };
-  } catch (error) {
-    console.error("Error creating payroll run:", error);
-    return { success: false, error: "Failed to create payroll run" };
+    const { run, error } = await draftRun(actor.tenantId, id);
+    if (error) return error;
+    const counts = await prisma.$transaction(async (tx) => {
+      const n = await tx.payrollRun.updateMany({ where: { id, tenantId: actor.tenantId, status: "Draft" }, data: stampUpdate(actor) });
+      if (!n.count) throw new LedgerError("This run is no longer a draft.");
+      await tx.payslip.deleteMany({ where: { payrollRunId: id, tenantId: actor.tenantId } });
+      const c = await generatePayslips(tx, actor, id, run!.date);
+      if (!c.generated) throw new LedgerError("No active staff are on a salary structure.");
+      return c;
+    }, TX);
+    await audit(actor, "UPDATE", "PayrollRun", id, { regenerated: counts.generated, skipped: counts.skipped });
+    return { success: true, id, ...counts };
+  } catch (e) {
+    return failure(e, "Could not regenerate payslips.");
   }
 }
 
-export async function updatePayrollRun(id: string, data: { period: string; employees: number; total: number; status: 'Draft' | 'Completed' }) {
+export async function deletePayrollRun(id: string): Promise<Result> {
+  const actor = await getActor();
   try {
-    const run = await prisma.payrollRun.findUnique({
-      where: { id },
-      include: { payslips: true }
-    });
-    if (!run) throw new Error("Not found");
-
-    await prisma.payrollRun.update({
-      where: { id },
-      data: {
-        period: data.period,
-        status: data.status,
-      }
-    });
-
-    const currentEmployees = run.payslips.length;
-    const currentTotal = run.payslips.reduce((s, p) => s + p.netPay, 0);
-
-    if (currentEmployees !== data.employees || currentTotal !== data.total) {
-      await prisma.payslip.deleteMany({
-        where: { payrollRunId: id }
-      });
-
-      if (data.employees > 0) {
-        let staff = await prisma.staff.findFirst({ where: { tenantId: run.tenantId } });
-        if (staff) {
-          const avgPay = data.total / data.employees;
-          const payslipsData = Array.from({ length: data.employees }).map(() => ({
-            tenantId: run.tenantId,
-            payrollRunId: id,
-            staffId: staff!.id,
-            basicPay: avgPay,
-            allowances: 0,
-            deductions: 0,
-            netPay: avgPay,
-            status: "Generated"
-          }));
-          await prisma.payslip.createMany({
-            data: payslipsData
-          });
-        }
-      }
-    }
-
-    revalidatePath('/dashboard/human-resources/payroll/runs');
+    const { run, error } = await draftRun(actor.tenantId, id);
+    if (error) return { success: false, error: error.error + " Approved runs must be cancelled instead (that reverses the journals)." };
+    const n = await prisma.payrollRun.deleteMany({ where: { id, tenantId: actor.tenantId, status: "Draft" } });
+    if (!n.count) return { success: false, error: "Payroll run not found." };
+    await audit(actor, "DELETE", "PayrollRun", id, { period: run!.period });
     return { success: true };
-  } catch (error) {
-    console.error("Error updating payroll run:", error);
-    return { success: false, error: "Failed to update" };
+  } catch (e) {
+    return failure(e, "Could not delete the payroll run.");
   }
 }
 
-export async function deletePayrollRun(id: string) {
+/** Draft -> Approved, posting the payroll journal (Dr Salaries & Wages, Cr statutory payables + Net Pay) in the same transaction. */
+export async function approvePayrollRun(id: string): Promise<Result> {
+  const actor = await getActor();
   try {
-    await prisma.payrollRun.delete({
-      where: { id }
-    });
-    revalidatePath('/dashboard/human-resources/payroll/runs');
-    return { success: true };
-  } catch (error) {
-    console.error("Error deleting payroll run:", error);
-    return { success: false, error: "Failed to delete" };
+    const { run, error } = await draftRun(actor.tenantId, id);
+    if (error) return error;
+    const entry = await prisma.$transaction(async (tx) => {
+      const n = await tx.payrollRun.updateMany({ where: { id, tenantId: actor.tenantId, status: "Draft" }, data: { status: "Approved", ...stampUpdate(actor) } });
+      if (!n.count) throw new LedgerError("This run was changed by someone else. Refresh the page.");
+      const slips = await tx.payslip.findMany({ where: { payrollRunId: id, tenantId: actor.tenantId }, select: { breakdown: true } });
+      if (!slips.length) throw new LedgerError("This run has no payslips. Regenerate it first.");
+      const totals = runTotals(slips.map((s) => s.breakdown as unknown as PayslipBreakdown));
+      await tx.payslip.updateMany({ where: { payrollRunId: id, tenantId: actor.tenantId }, data: { status: "Approved", ...stampUpdate(actor) } });
+      return postPayrollRun(tx, actor, { id, period: run!.period, date: run!.date, totals });
+    }, TX);
+    await audit(actor, "APPROVE", "PayrollRun", id, { period: run!.period, journal: entry?.entryNumber ?? null });
+    return { success: true, id, entryNumber: entry?.entryNumber };
+  } catch (e) {
+    return failure(e, "Could not approve the payroll run.");
+  }
+}
+
+/** Approved -> Paid, posting Dr Net Salaries Payable / Cr Bank. */
+export async function markPayrollPaid(id: string, input: { date: string; bankAccountId?: string | null }): Promise<Result> {
+  const actor = await getActor();
+  const date = parseDate(input.date);
+  if (!date) return { success: false, field: "date", error: "Choose a valid payment date." };
+  try {
+    const run = await prisma.payrollRun.findFirst({ where: { id, tenantId: actor.tenantId }, select: { period: true, status: true } });
+    if (!run) return { success: false, error: "Payroll run not found." };
+    if (run.status !== "Approved") return { success: false, error: `Only Approved runs can be marked paid (this one is ${run.status}).` };
+    let bankLedgerAccountId: string | null = null;
+    if (input.bankAccountId) {
+      const bank = await prisma.bankAccount.findFirst({ where: { id: input.bankAccountId, tenantId: actor.tenantId }, select: { chartOfAccountId: true } });
+      if (!bank) return { success: false, field: "bankAccountId", error: "Bank account not found." };
+      bankLedgerAccountId = bank.chartOfAccountId;
+    }
+    const entry = await prisma.$transaction(async (tx) => {
+      const n = await tx.payrollRun.updateMany({ where: { id, tenantId: actor.tenantId, status: "Approved" }, data: { status: "Paid", ...stampUpdate(actor) } });
+      if (!n.count) throw new LedgerError("This run was changed by someone else. Refresh the page.");
+      const agg = await tx.payslip.aggregate({ where: { payrollRunId: id, tenantId: actor.tenantId }, _sum: { netPay: true } });
+      await tx.payslip.updateMany({ where: { payrollRunId: id, tenantId: actor.tenantId }, data: { status: "Paid", ...stampUpdate(actor) } });
+      return postPayrollPayment(tx, actor, { id, period: run.period, date, net: agg._sum.netPay ?? 0, bankLedgerAccountId, method: bankLedgerAccountId ? undefined : "BANK_TRANSFER" });
+    }, TX);
+    await audit(actor, "UPDATE", "PayrollRun", id, { status: "Paid", journal: entry?.entryNumber ?? null, bankAccountId: input.bankAccountId ?? null });
+    return { success: true, id, entryNumber: entry?.entryNumber };
+  } catch (e) {
+    return failure(e, "Could not mark the run as paid.");
+  }
+}
+
+/** Approved/Paid -> Cancelled: reverses the payment and payroll journals. */
+export async function cancelPayrollRun(id: string, reason: string): Promise<Result> {
+  const actor = await getActor();
+  const why = (reason ?? "").trim();
+  if (!why) return { success: false, field: "reason", error: "Give a reason for cancelling." };
+  try {
+    const run = await prisma.payrollRun.findFirst({ where: { id, tenantId: actor.tenantId }, select: { period: true, status: true } });
+    if (!run) return { success: false, error: "Payroll run not found." };
+    if (run.status === "Draft") return { success: false, error: "Draft runs are deleted, not cancelled." };
+    if (run.status === "Cancelled") return { success: false, error: "This run is already cancelled." };
+    await prisma.$transaction(async (tx) => {
+      const n = await tx.payrollRun.updateMany({ where: { id, tenantId: actor.tenantId, status: { in: ["Approved", "Paid"] } }, data: { status: "Cancelled", ...stampUpdate(actor) } });
+      if (!n.count) throw new LedgerError("This run was changed by someone else. Refresh the page.");
+      await tx.payslip.updateMany({ where: { payrollRunId: id, tenantId: actor.tenantId }, data: { status: "Cancelled", ...stampUpdate(actor) } });
+      await reverseSource(tx, actor, "PAYROLL_PAYMENT", id, `Payroll ${run.period} cancelled: ${why}`);
+      await reverseSource(tx, actor, "PAYROLL_RUN", id, `Payroll ${run.period} cancelled: ${why}`);
+    }, TX);
+    await audit(actor, "UPDATE", "PayrollRun", id, { status: "Cancelled", reason: why, from: run.status });
+    return { success: true, id };
+  } catch (e) {
+    return failure(e, "Could not cancel the payroll run.");
   }
 }

@@ -1,18 +1,9 @@
 import React from "react";
-import prisma from "@/lib/prisma";
 import DiscountClient from "./DiscountClient";
+import { getDiscountedInvoices } from "./actions";
+import { searchInvoices } from "../adjustments/actions";
 
 export default async function DiscountsPage() {
-  const invoicesWithDiscounts = await prisma.invoice.findMany({
-    where: { discount: { gt: 0 } },
-    include: { student: true },
-    orderBy: { issueDate: 'desc' }
-  });
-
-  const allInvoices = await prisma.invoice.findMany({
-    include: { student: true },
-    orderBy: { issueDate: 'desc' }
-  });
-
-  return <DiscountClient initialInvoices={invoicesWithDiscounts} allInvoices={allInvoices} />;
+  const [discounted, invoices] = await Promise.all([getDiscountedInvoices(), searchInvoices()]);
+  return <DiscountClient initialInvoices={discounted} allInvoices={invoices.filter((i) => i.status !== "CANCELLED")} />;
 }

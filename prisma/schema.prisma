@@ -300,15 +300,18 @@ model TenantUser {
 }
 
 model AuditLog {
-  id         String   @id @default(uuid())
+  id         String      @id @default(uuid())
   tenantId   String
   userId     String
   action     String
   entityName String
+  entityId   String?
+  department Department?
+  details    Json?
   ipAddress  String?
-  createdAt  DateTime @default(now())
-  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime    @default(now())
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Student {
@@ -409,6 +412,8 @@ model Staff {
   transportRoutes       TransportRoute[]
   salaryStructure       SalaryStructure?          @relation(fields: [salaryStructureId], references: [id])
   salaryStructureId     String?
+  /// Monthly basic pay for this staff member; payroll falls back to the salary structure minimum when empty
+  basicSalary           Float?
   payslips              Payslip[]
   interviews            Interview[]
   appraisals            Appraisal[]               @relation("StaffAppraisals")
@@ -432,6 +437,9 @@ model Staff {
   teachingRecords       TeachingRecord[]
 
   @@unique([tenantId, employeeNumber])
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
 }
 
 model Subject {
@@ -707,6 +715,10 @@ model FeeStructure {
   academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
   class          Class        @relation(fields: [classId], references: [id], onDelete: Cascade)
   tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById    String?
+  updatedById    String?
+  department     Department?
 
   @@unique([academicYearId, classId, name])
 }
@@ -717,6 +729,10 @@ model FeeItem {
   name           String
   amount         Float
   feeStructure   FeeStructure @relation(fields: [feeStructureId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById    String?
+  updatedById    String?
+  department     Department?
 }
 
 model Invoice {
@@ -739,6 +755,10 @@ model Invoice {
   tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   items          InvoiceItem[]
   payments       Payment[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById    String?
+  updatedById    String?
+  department     Department?
 
   @@unique([tenantId, invoiceNumber])
 }
@@ -777,6 +797,10 @@ model Payment {
   recordedBy      User          @relation(fields: [recordedById], references: [id])
   tenant          Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refunds         Refund[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById     String?
+  updatedById     String?
+  department      Department?
 
   @@unique([tenantId, receiptNumber])
 }
@@ -790,24 +814,34 @@ model Refund {
   refundDate   DateTime @default(now())
   recordedById String
 
-  payment    Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-  recordedBy User    @relation(fields: [recordedById], references: [id])
-  tenant     Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payment     Payment     @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  recordedBy  User        @relation(fields: [recordedById], references: [id])
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model BankAccount {
-  id              String               @id @default(uuid())
-  tenantId        String
-  bankName        String
-  accountName     String
-  accountNumber   String
-  branchName      String?
-  swiftCode       String?
-  currency        String               @default("KES")
-  isActive        Boolean              @default(true)
-  tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  transactions    BankTransaction[]
-  reconciliations BankReconciliation[]
+  id               String               @id @default(uuid())
+  tenantId         String
+  bankName         String
+  accountName      String
+  accountNumber    String
+  branchName       String?
+  swiftCode        String?
+  currency         String               @default("KES")
+  isActive         Boolean              @default(true)
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  transactions     BankTransaction[]
+  reconciliations  BankReconciliation[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById      String?
+  updatedById      String?
+  department       Department?
+  // Ledger account this bank account posts to
+  chartOfAccountId String?
 }
 
 model PaymentGateway {
@@ -831,8 +865,15 @@ model ChartOfAccount {
   isActive     Boolean       @default(true)
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   journalLines JournalLine[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById  String?
+  updatedById  String?
+  department   Department?
+  // Fixed role used by automatic postings (FEES_RECEIVABLE, FEE_INCOME, FEE_DISCOUNTS, CASH, BANK, MOBILE_MONEY, ...)
+  systemKey    String?
 
   @@unique([tenantId, accountCode])
+  @@unique([tenantId, systemKey])
 }
 
 model FinanceSettings {
@@ -860,18 +901,26 @@ model AttendanceRegister {
   recordedBy     Staff              @relation(fields: [recordedById], references: [id], onDelete: Cascade)
   stream         Stream             @relation(fields: [streamId], references: [id], onDelete: Cascade)
   tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById    String?
+  updatedById    String?
+  department     Department?
 
   @@unique([streamId, date])
 }
 
 model AttendanceRecord {
-  id         String             @id @default(uuid())
-  registerId String
-  studentId  String
-  status     AttendanceStatus
-  remarks    String?
-  register   AttendanceRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
-  student    Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  id          String             @id @default(uuid())
+  registerId  String
+  studentId   String
+  status      AttendanceStatus
+  remarks     String?
+  register    AttendanceRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  student     Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 
   @@unique([registerId, studentId])
 }
@@ -889,6 +938,10 @@ model DisciplinaryIncident {
   reportedBy   Staff          @relation(fields: [reportedById], references: [id], onDelete: Cascade)
   student      Student        @relation(fields: [studentId], references: [id], onDelete: Cascade)
   tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById  String?
+  updatedById  String?
+  department   Department?
 }
 
 model ExtracurricularActivity {
@@ -900,16 +953,24 @@ model ExtracurricularActivity {
   patron       Staff?                      @relation(fields: [patronId], references: [id])
   tenant       Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   memberships  ExtracurricularMembership[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById  String?
+  updatedById  String?
+  department   Department?
 }
 
 model ExtracurricularMembership {
-  id         String                  @id @default(uuid())
-  activityId String
-  studentId  String
-  role       String                  @default("MEMBER")
-  joinedDate DateTime                @default(now())
-  activity   ExtracurricularActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
-  student    Student                 @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  id          String                  @id @default(uuid())
+  activityId  String
+  studentId   String
+  role        String                  @default("MEMBER")
+  joinedDate  DateTime                @default(now())
+  activity    ExtracurricularActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  student     Student                 @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 
   @@unique([activityId, studentId])
 }
@@ -1298,6 +1359,9 @@ model SalaryStructure {
 
   tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff  Staff[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
 }
 
 model PayrollRun {
@@ -1311,6 +1375,10 @@ model PayrollRun {
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   payslips Payslip[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Deduction {
@@ -1324,6 +1392,10 @@ model Deduction {
   updatedAt  DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Payslip {
@@ -1335,6 +1407,8 @@ model Payslip {
   allowances   Float
   deductions   Float
   netPay       Float
+  /// Per-payslip deductions: { paye, nssf, sha, housingLevy, other, employerNssf, employerHousingLevy }
+  breakdown    Json?
   status       String   @default("Generated")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -1342,6 +1416,10 @@ model Payslip {
   tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   payrollRun PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
   staff      Staff      @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model JobOpening {
@@ -1357,6 +1435,9 @@ model JobOpening {
 
   tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   applicants Applicant[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
 }
 
 model Applicant {
@@ -1375,6 +1456,10 @@ model Applicant {
   tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   jobOpening JobOpening  @relation(fields: [jobOpeningId], references: [id], onDelete: Cascade)
   interviews Interview[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Interview {
@@ -1391,6 +1476,10 @@ model Interview {
   tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   applicant Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
   staff     Staff     @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Onboarding {
@@ -1406,6 +1495,9 @@ model Onboarding {
   updatedAt  DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
 }
 
 model Appraisal {
@@ -1423,6 +1515,10 @@ model Appraisal {
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff    Staff  @relation("StaffAppraisals", fields: [staffId], references: [id], onDelete: Cascade)
   reviewer Staff  @relation("ReviewerAppraisals", fields: [reviewerId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Goal {
@@ -1439,6 +1535,10 @@ model Goal {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Feedback {
@@ -1455,6 +1555,10 @@ model Feedback {
   tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sender    Staff  @relation("SenderFeedback", fields: [senderId], references: [id], onDelete: Cascade)
   recipient Staff  @relation("RecipientFeedback", fields: [recipientId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model TrainingProgram {
@@ -1471,6 +1575,10 @@ model TrainingProgram {
 
   tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   instructor Staff? @relation(fields: [instructorId], references: [id], onDelete: SetNull)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model TrainingRequest {
@@ -1486,6 +1594,10 @@ model TrainingRequest {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Certification {
@@ -1502,6 +1614,10 @@ model Certification {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Benefit {
@@ -1516,6 +1632,10 @@ model Benefit {
   updatedAt DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model LeaveRequest {
@@ -1532,6 +1652,10 @@ model LeaveRequest {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model LeaveBalance {
@@ -1548,6 +1672,10 @@ model LeaveBalance {
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, staffId, type])
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Timesheet {
@@ -1564,6 +1692,10 @@ model Timesheet {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Grievance {
@@ -1580,6 +1712,10 @@ model Grievance {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   staff  Staff? @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model DisciplinaryAction {
@@ -1595,6 +1731,10 @@ model DisciplinaryAction {
 
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Supplier {
@@ -2106,8 +2246,12 @@ model WelfareSession {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student     Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model CateringMenu {
@@ -2170,39 +2314,51 @@ model MealAttendance {
 }
 
 model EngagementCampaign {
-  id         String   @id @default(cuid())
-  tenantId   String
-  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name       String
-  target     String
-  status     String
-  conversion String?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id          String      @id @default(cuid())
+  tenantId    String
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  target      String
+  status      String
+  conversion  String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model EngagementEvent {
-  id        String   @id @default(cuid())
-  tenantId  String
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name      String
-  date      DateTime
-  location  String
-  rsvps     String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String      @id @default(cuid())
+  tenantId    String
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  date        DateTime
+  location    String
+  rsvps       String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model EngagementSurvey {
-  id        String   @id @default(cuid())
-  tenantId  String
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name      String
-  audience  String
-  responses Int      @default(0)
-  status    String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String      @id @default(cuid())
+  tenantId    String
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  audience    String
+  responses   Int         @default(0)
+  status      String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model FinancialYear {
@@ -2218,6 +2374,10 @@ model FinancialYear {
   tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   journalEntries JournalEntry[]
   budgets        Budget[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById    String?
+  updatedById    String?
+  department     Department?
 
   @@unique([tenantId, name])
 }
@@ -2236,8 +2396,17 @@ model JournalEntry {
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   financialYear FinancialYear? @relation(fields: [financialYearId], references: [id])
   lines         JournalLine[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById   String?
+  updatedById   String?
+  department    Department?
+  // Traceability: the document that produced this entry (INVOICE, PAYMENT, REFUND, PETTY_CASH, BANK, MANUAL, ...)
+  sourceType    String?
+  sourceId      String?
+  reversalOfId  String?
 
   @@unique([tenantId, entryNumber])
+  @@index([tenantId, sourceType, sourceId])
 }
 
 model JournalLine {
@@ -2269,6 +2438,10 @@ model PettyCashAccount {
 
   tenant       Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   transactions PettyCashTransaction[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById  String?
+  updatedById  String?
+  department   Department?
 }
 
 model PettyCashTransaction {
@@ -2282,7 +2455,11 @@ model PettyCashTransaction {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
-  account PettyCashAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account     PettyCashAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model BankTransaction {
@@ -2300,6 +2477,10 @@ model BankTransaction {
 
   bankAccount    BankAccount         @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
   reconciliation BankReconciliation? @relation(fields: [reconciliationId], references: [id])
+  // Ownership: who created / last changed this record and their department at the time
+  createdById    String?
+  updatedById    String?
+  department     Department?
 }
 
 model BankReconciliation {
@@ -2315,6 +2496,10 @@ model BankReconciliation {
 
   bankAccount  BankAccount       @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
   transactions BankTransaction[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById  String?
+  updatedById  String?
+  department   Department?
 }
 
 enum TransactionType {
@@ -2346,6 +2531,10 @@ model Budget {
   financialYear FinancialYear      @relation(fields: [financialYearId], references: [id])
   departments   DepartmentBudget[]
   scenarios     BudgetScenario[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById   String?
+  updatedById   String?
+  department    Department?
 }
 
 model DepartmentBudget {
@@ -2355,7 +2544,11 @@ model DepartmentBudget {
   allocatedAmount Float  @default(0)
   spentAmount     Float  @default(0)
 
-  budget Budget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  budget      Budget      @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model BudgetScenario {
@@ -2366,7 +2559,11 @@ model BudgetScenario {
   adjustedAmount Float    @default(0)
   createdAt      DateTime @default(now())
 
-  budget Budget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  budget      Budget      @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model BudgetApproval {
@@ -2379,7 +2576,11 @@ model BudgetApproval {
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 enum BudgetStatus {
@@ -2408,7 +2609,11 @@ model CustomReport {
   updatedAt   DateTime @updatedAt
   createdBy   String?
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model LeadershipPosition {
@@ -2422,8 +2627,12 @@ model LeadershipPosition {
   status       String   @default("Vacant")
   createdAt    DateTime @default(now())
 
-  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student     Student?    @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Election {
@@ -2436,8 +2645,12 @@ model Election {
   voters    Int      @default(0)
   createdAt DateTime @default(now())
 
-  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  candidates ElectionCandidate[]
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  candidates  ElectionCandidate[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model ElectionCandidate {
@@ -2447,7 +2660,11 @@ model ElectionCandidate {
   role       String
   votes      Int    @default(0)
 
-  election Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  election    Election    @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 // -----------------------------------------------------------------------------

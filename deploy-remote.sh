@@ -18,8 +18,14 @@ tar -czf "$BACKUPS/myshule_app_next_$stamp.tar.gz" .next prisma/schema.prisma
 ls -1t "$BACKUPS"/myshule_app_next_*.tar.gz | tail -n +6 | xargs -r rm -f
 
 echo "==> Unpacking new build"
+[ -d .deploy-stage ] && chmod -R u+w .deploy-stage
 rm -rf .deploy-stage && mkdir .deploy-stage
-tar -xzf dotnext.tar.gz -C .deploy-stage
+# Skip the contents of Turbopack's external package folders (.next/node_modules/<pkg>-<hash>):
+# a Windows build can pack them read-only, which makes extraction fail, and they are
+# replaced by symlinks to the server's own node_modules below anyway.
+tar -xzf dotnext.tar.gz -C .deploy-stage \
+  --exclude='.next/node_modules/@*/*/*' --exclude='.next/node_modules/[!@]*/*'
+chmod -R u+w .deploy-stage
 
 # Turbopack loads server externals (e.g. Prisma) through symlinks named <package>-<16 hex>
 # in .next/node_modules. A build packed on Windows loses them, so rebuild them here.

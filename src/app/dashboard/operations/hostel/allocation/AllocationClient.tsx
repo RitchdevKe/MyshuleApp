@@ -23,6 +23,8 @@ export default function AllocationClient({ allocations, students, hostels }: All
   const [error, setError] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All Statuses");
+  const [notice, setNotice] = useState("");
+  const [vacatingId, setVacatingId] = useState("");
 
   const filteredAllocations = allocations.filter(alloc => {
     const matchesSearch = alloc.student.firstName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -43,31 +45,32 @@ export default function AllocationClient({ allocations, students, hostels }: All
     
     setIsLoading(true);
     setError("");
-    try {
-      await allocateStudent({
-        studentId: selectedStudent,
-        hostelId: selectedHostel,
-        roomId: selectedRoom
-      });
-      setIsModalOpen(false);
-      setSelectedStudent("");
-      setSelectedHostel("");
-      setSelectedRoom("");
-    } catch (err: any) {
-      setError(err.message || "Failed to allocate");
-    } finally {
-      setIsLoading(false);
-    }
+    const res = await allocateStudent({
+      studentId: selectedStudent,
+      hostelId: selectedHostel,
+      roomId: selectedRoom
+    });
+    setIsLoading(false);
+    if (!res.success) { setError(res.error); return; }
+    setIsModalOpen(false);
+    setSelectedStudent("");
+    setSelectedHostel("");
+    setSelectedRoom("");
+    setNotice("Student allocated.");
   };
 
   const handleVacate = async (id: string) => {
-    if (confirm("Are you sure you want to vacate this allocation?")) {
-      await vacateAllocation(id);
-    }
+    if (!confirm("Are you sure you want to vacate this allocation?")) return;
+    setVacatingId(id);
+    const res = await vacateAllocation(id);
+    setVacatingId("");
+    if (!res.success) { alert(res.error); return; }
+    setNotice("Bed vacated.");
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
            <div className="flex items-center gap-4">
@@ -80,7 +83,7 @@ export default function AllocationClient({ allocations, students, hostels }: All
               </div>
            </div>
            <button 
-             onClick={() => setIsModalOpen(true)}
+             onClick={() => { setError(""); setIsModalOpen(true); }}
              className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20"
            >
               <UserPlus className="w-4 h-4" />
@@ -153,6 +156,7 @@ export default function AllocationClient({ allocations, students, hostels }: All
                         {alloc.status === "ACTIVE" && (
                           <button 
                             onClick={() => handleVacate(alloc.id)}
+                            disabled={vacatingId === alloc.id}
                             title="Vacate Room"
                             className="text-slate-400 hover:text-amber-600 hover:bg-amber-50 p-2 rounded-lg transition-colors inline-flex"
                           >
@@ -197,7 +201,7 @@ export default function AllocationClient({ allocations, students, hostels }: All
                   onChange={e => setSelectedStudent(e.target.value)}
                   className="w-full px-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
                 >
-                  <option value="">Select Student...</option>
+                  <option value="">{students.length ? "Select Student..." : "No unallocated active students"}</option>
                   {students.map(s => (
                     <option key={s.id} value={s.id}>{s.firstName} {s.lastName} ({s.admissionNumber})</option>
                   ))}
@@ -214,7 +218,7 @@ export default function AllocationClient({ allocations, students, hostels }: All
                   }}
                   className="w-full px-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
                 >
-                  <option value="">Select Hostel...</option>
+                  <option value="">{hostels.length ? "Select Hostel..." : "No active hostels - add one on the Hostels tab"}</option>
                   {hostels.map(h => (
                     <option key={h.id} value={h.id}>{h.name}</option>
                   ))}
@@ -230,9 +234,15 @@ export default function AllocationClient({ allocations, students, hostels }: All
                     className="w-full px-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
                   >
                     <option value="">Select Room...</option>
-                    {selectedHostelData?.rooms.map((r: any) => (
-                      <option key={r.id} value={r.id}>{r.roomNumber} ({r.capacity} beds, {r.status})</option>
-                    ))}
+                    {selectedHostelData?.rooms.map((r: any) => {
+                      const used = r._count?.allocations ?? 0;
+                      const full = used >= r.capacity;
+                      return (
+                        <option key={r.id} value={r.id} disabled={full || r.status === "MAINTENANCE"}>
+                          {r.roomNumber} ({used}/{r.capacity} beds{full ? ", full" : ""}{r.status === "MAINTENANCE" ? ", maintenance" : ""})
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               )}

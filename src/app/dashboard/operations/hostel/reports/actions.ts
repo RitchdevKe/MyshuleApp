@@ -1,9 +1,11 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { getActor } from "@/lib/ownership";
 import { subDays, format } from "date-fns";
 
-export async function getHostelReportsData(tenantId: string) {
+export async function getHostelReportsData() {
+  const { tenantId } = await getActor();
   // 1. Top Cards Data
   const hostels = await prisma.hostel.findMany({
     where: { tenantId },
@@ -11,7 +13,7 @@ export async function getHostelReportsData(tenantId: string) {
       rooms: {
         include: {
           allocations: {
-            where: { status: "ACTIVE" }
+            where: { status: "ACTIVE", tenantId }
           }
         }
       }

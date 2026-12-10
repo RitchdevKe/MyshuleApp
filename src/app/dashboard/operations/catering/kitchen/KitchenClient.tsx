@@ -6,37 +6,40 @@ import { createKitchenTask, updateKitchenTask, deleteKitchenTask } from "./actio
 
 interface Task { id: string; title: string; description: string | null; assignedTo: string | null; dueDate: string; status: string; }
 
-export default function KitchenClient({ initialTasks }: { initialTasks: Task[] }) {
+export default function KitchenClient({ initialTasks, staff = [] }: { initialTasks: Task[]; staff?: string[] }) {
   const [tasks, setTasks] = useState(initialTasks);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => { setTasks(initialTasks); }, [initialTasks]);
 
   const [form, setForm] = useState({ title: "", description: "", assignedTo: "", dueDate: "", status: "PENDING" });
 
-  const openCreate = () => { setEditing(null); setForm({ title: "", description: "", assignedTo: "", dueDate: new Date().toISOString().slice(0, 16), status: "PENDING" }); setShowModal(true); };
-  const openEdit = (t: Task) => { setEditing(t); setForm({ title: t.title, description: t.description || "", assignedTo: t.assignedTo || "", dueDate: t.dueDate.slice(0, 16), status: t.status }); setShowModal(true); };
+  const openCreate = () => { setEditing(null); setForm({ title: "", description: "", assignedTo: "", dueDate: new Date().toISOString().slice(0, 16), status: "PENDING" }); setFormError(""); setShowModal(true); };
+  const openEdit = (t: Task) => { setEditing(t); setForm({ title: t.title, description: t.description || "", assignedTo: t.assignedTo || "", dueDate: t.dueDate.slice(0, 16), status: t.status }); setFormError(""); setShowModal(true); };
 
   const handleSave = async () => {
-    if (!form.title || !form.dueDate) return;
+    if (!form.title.trim() || !form.dueDate) { setFormError("Title and due date are required."); return; }
     setLoading(true);
     try {
       if (editing) {
-        await updateKitchenTask(editing.id, form);
+        { const res = await updateKitchenTask(editing.id, form); if (!res.success) { setFormError(res.error); return; } }
         setTasks(prev => prev.map(t => t.id === editing.id ? { ...t, ...form, description: form.description || null, assignedTo: form.assignedTo || null } : t));
       } else {
-        await createKitchenTask(form);
+        { const res = await createKitchenTask(form); if (!res.success) { setFormError(res.error); return; } }
         setTasks(prev => [...prev, { id: `temp-${Date.now()}`, ...form, description: form.description || null, assignedTo: form.assignedTo || null }]);
       }
       setShowModal(false);
+      setNotice(editing ? "Saved changes." : "Added.");
     } finally { setLoading(false); }
   };
 
-  const handleDelete = async (id: string) => { if (!confirm("Delete this task?")) return; await deleteKitchenTask(id); setTasks(prev => prev.filter(t => t.id !== id)); };
+  const handleDelete = async (id: string) => { if (!confirm("Delete this task?")) return; { const r = await deleteKitchenTask(id); if (!r.success) { alert(r.error); return; } setNotice("Deleted."); } setTasks(prev => prev.filter(t => t.id !== id)); };
 
   const filtered = tasks.filter(t => {
     const matchSearch = !search || t.title.toLowerCase().includes(search.toLowerCase()) || (t.assignedTo || "").toLowerCase().includes(search.toLowerCase());
@@ -49,6 +52,7 @@ export default function KitchenClient({ initialTasks }: { initialTasks: Task[] }
   return (
     <>
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
             <div className="p-3 bg-amber-50 text-amber-600 rounded-2xl hidden md:block"><ChefHat className="w-6 h-6" /></div>
@@ -120,10 +124,11 @@ export default function KitchenClient({ initialTasks }: { initialTasks: Task[] }
               <button onClick={() => setShowModal(false)} className="p-1 hover:bg-slate-100 rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-5 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div><label className="text-sm font-bold text-slate-700 mb-1 block">Title *</label><input type="text" value={form.title} onChange={e => setForm(p => ({...p, title: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" /></div>
               <div><label className="text-sm font-bold text-slate-700 mb-1 block">Description</label><textarea value={form.description} onChange={e => setForm(p => ({...p, description: e.target.value}))} rows={2} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" /></div>
               <div className="grid grid-cols-2 gap-4">
-                <div><label className="text-sm font-bold text-slate-700 mb-1 block">Assigned To</label><input type="text" value={form.assignedTo} onChange={e => setForm(p => ({...p, assignedTo: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" /></div>
+                <div><label className="text-sm font-bold text-slate-700 mb-1 block">Assigned To</label><datalist id="kitchen-staff">{staff.map(n => <option key={n} value={n} />)}</datalist><input type="text" list="kitchen-staff" placeholder="Staff member" value={form.assignedTo} onChange={e => setForm(p => ({...p, assignedTo: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" /></div>
                 <div><label className="text-sm font-bold text-slate-700 mb-1 block">Due Date *</label><input type="datetime-local" value={form.dueDate} onChange={e => setForm(p => ({...p, dueDate: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" /></div>
               </div>
               <div><label className="text-sm font-bold text-slate-700 mb-1 block">Status</label><select value={form.status} onChange={e => setForm(p => ({...p, status: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"><option value="PENDING">Pending</option><option value="IN_PROGRESS">In Progress</option><option value="COMPLETED">Completed</option></select></div>

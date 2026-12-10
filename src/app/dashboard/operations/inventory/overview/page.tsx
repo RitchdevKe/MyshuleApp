@@ -1,5 +1,6 @@
 import React from "react";
 import { AlertTriangle, TrendingUp, Package, Box, RefreshCcw } from "lucide-react";
+import Link from "next/link";
 import { getInventoryOverviewData } from "./actions";
 
 export default async function InventoryOverviewPage() {
@@ -32,7 +33,7 @@ export default async function InventoryOverviewPage() {
              </div>
              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Total Stock Value</p>
              <p className="text-3xl font-black text-slate-800">{formattedTotalValue}</p>
-             <p className="text-xs font-bold text-emerald-600 mt-2 flex items-center gap-1"><TrendingUp className="w-3 h-3" /> Real-time</p>
+             <p className="text-xs font-bold text-emerald-600 mt-2 flex items-center gap-1"><TrendingUp className="w-3 h-3" /> On hand x unit cost</p>
           </div>
         </div>
         
@@ -56,7 +57,7 @@ export default async function InventoryOverviewPage() {
              </div>
              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Low Stock Alerts</p>
              <p className="text-3xl font-black text-rose-600">{lowStockAlertsCount}</p>
-             <p className="text-xs font-bold text-rose-600 mt-2">Requires immediate attention</p>
+             <p className="text-xs font-bold text-rose-600 mt-2">{lowStockAlertsCount ? "At or below reorder level" : "All items above reorder level"}</p>
           </div>
         </div>
 
@@ -68,7 +69,7 @@ export default async function InventoryOverviewPage() {
              </div>
              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Items Issued YTD</p>
              <p className="text-3xl font-black text-slate-800">{itemsIssuedYtd}</p>
-             <p className="text-xs font-bold text-slate-500 mt-2">High turnover velocity</p>
+             <p className="text-xs font-bold text-slate-500 mt-2">Units issued since 1 January</p>
           </div>
         </div>
       </div>
@@ -135,9 +136,9 @@ export default async function InventoryOverviewPage() {
             </div>
             {recentAlerts.length > 0 && (
               <div className="p-4 border-t border-slate-100 bg-slate-50/50 text-center">
-                 <button className="text-sm font-bold text-primary-600 hover:text-primary-800 transition-colors">
-                    View All Alerts →
-                 </button>
+                 <Link href="/dashboard/operations/inventory/items" className="text-sm font-bold text-primary-600 hover:text-primary-800 transition-colors">
+                    View all items →
+                 </Link>
               </div>
             )}
          </div>

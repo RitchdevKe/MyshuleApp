@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { PhoneCall, Search, Plus, ShieldAlert, Phone, Ambulance, AlertTriangle, X, Trash2, Edit } from "lucide-react";
+import { PhoneCall, Search, Plus, ShieldAlert, Phone, X, Trash2, Edit } from "lucide-react";
 import { createEmergencyContact, updateEmergencyContact, deleteEmergencyContact } from "./actions";
 
 interface Contact {
@@ -33,41 +33,45 @@ export default function EmergencyClient({ initialContacts, initialStudents }: { 
 
   useEffect(() => { setContacts(initialContacts); }, [initialContacts]);
 
-  const [form, setForm] = useState({ studentId: "", name: "", relationship: "", phoneNumber: "", alternativePhone: "", email: "" });
+  const [form, setForm] = useState({ studentId: "", name: "", relationship: "", phoneNumber: "", alternativePhone: "", email: "", priority: 1 });
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ studentId: "", name: "", relationship: "", phoneNumber: "", alternativePhone: "", email: "" });
+    setError("");
+    setForm({ studentId: "", name: "", relationship: "", phoneNumber: "", alternativePhone: "", email: "", priority: 1 });
     setShowModal(true);
   };
 
   const openEdit = (c: Contact) => {
     setEditing(c);
-    setForm({ studentId: c.studentId, name: c.name, relationship: c.relationship, phoneNumber: c.phoneNumber, alternativePhone: c.alternativePhone || "", email: c.email || "" });
+    setError("");
+    setForm({ studentId: c.studentId, name: c.name, relationship: c.relationship, phoneNumber: c.phoneNumber, alternativePhone: c.alternativePhone || "", email: c.email || "", priority: c.priority || 1 });
     setShowModal(true);
   };
 
   const handleSave = async () => {
-    if (!form.name || !form.phoneNumber || !form.relationship) return;
+    if (!editing && !form.studentId) { setError("Select a student."); return; }
+    if (!form.name.trim() || !form.phoneNumber.trim() || !form.relationship.trim()) { setError("Name, relationship and phone number are required."); return; }
+    setError("");
     setLoading(true);
     try {
-      if (editing) {
-        await updateEmergencyContact(editing.id, form);
-        setContacts(prev => prev.map(c => c.id === editing.id ? { ...c, ...form, alternativePhone: form.alternativePhone || null, email: form.email || null } : c));
-      } else {
-        if (!form.studentId) return;
-        await createEmergencyContact(form);
-        const student = initialStudents.find(s => s.id === form.studentId);
-        setContacts(prev => [{ id: `temp-${Date.now()}`, studentId: form.studentId, studentName: student?.name || "", grade: student?.grade || "", name: form.name, relationship: form.relationship, phoneNumber: form.phoneNumber, alternativePhone: form.alternativePhone || null, email: form.email || null, priority: 1 }, ...prev]);
-      }
+      const res = editing ? await updateEmergencyContact(editing.id, form) : await createEmergencyContact(form);
+      if (!res.ok) { setError(res.error); return; }
+      setContacts(prev => editing ? prev.map(c => c.id === res.data.id ? res.data : c) : [res.data, ...prev]);
+      flash(editing ? "Contact updated." : "Contact added.");
       setShowModal(false);
     } finally { setLoading(false); }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this contact?")) return;
-    await deleteEmergencyContact(id);
+    const res = await deleteEmergencyContact(id);
+    if (!res.ok) { alert(res.error); return; }
     setContacts(prev => prev.filter(c => c.id !== id));
+    flash("Contact deleted.");
   };
 
   const filtered = contacts.filter(c => {
@@ -78,20 +82,15 @@ export default function EmergencyClient({ initialContacts, initialStudents }: { 
 
   return (
     <>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-rose-600 p-6 rounded-3xl text-white flex justify-between items-center shadow-lg shadow-rose-600/20">
-          <div>
-            <h3 className="text-2xl font-black mb-1 flex items-center gap-2"><PhoneCall className="w-6 h-6 animate-pulse" /> Dispatch Ambulance</h3>
-            <p className="text-rose-100 font-medium">Quick dial for critical emergencies.</p>
-          </div>
-          <button className="bg-white text-rose-600 px-6 py-3 rounded-xl font-black text-lg hover:bg-rose-50 transition-colors shadow-sm">911</button>
+      {notice && <div role="status" className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>}
+      <div className="bg-rose-600 p-6 rounded-3xl text-white flex flex-col md:flex-row justify-between md:items-center gap-4 shadow-lg shadow-rose-600/20">
+        <div>
+          <h3 className="text-2xl font-black mb-1 flex items-center gap-2"><PhoneCall className="w-6 h-6" /> National emergency lines</h3>
+          <p className="text-rose-100 font-medium">Police, fire and ambulance (Kenya). Student contacts are listed below.</p>
         </div>
-        <div className="bg-amber-500 p-6 rounded-3xl text-white flex justify-between items-center shadow-lg shadow-amber-500/20">
-          <div>
-            <h3 className="text-2xl font-black mb-1 flex items-center gap-2"><AlertTriangle className="w-6 h-6" /> Local Hospital</h3>
-            <p className="text-amber-100 font-medium">City General Hospital ER.</p>
-          </div>
-          <button className="bg-white text-amber-600 px-6 py-3 rounded-xl font-black text-lg hover:bg-amber-50 transition-colors shadow-sm">(555) 000-9999</button>
+        <div className="flex gap-2">
+          <a href="tel:999" className="bg-white text-rose-600 px-6 py-3 rounded-xl font-black text-lg hover:bg-rose-50 transition-colors shadow-sm">999</a>
+          <a href="tel:112" className="bg-white text-rose-600 px-6 py-3 rounded-xl font-black text-lg hover:bg-rose-50 transition-colors shadow-sm">112</a>
         </div>
       </div>
 
@@ -216,6 +215,7 @@ export default function EmergencyClient({ initialContacts, initialStudents }: { 
                 <input type="email" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
               </div>
             </div>
+            {error && <p role="alert" className="mx-5 mb-1 text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">{error}</p>}
             <div className="p-5 border-t border-slate-200 flex justify-end gap-3">
               <button onClick={() => setShowModal(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
               <button onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl disabled:opacity-50">{loading ? "Saving..." : "Save"}</button>

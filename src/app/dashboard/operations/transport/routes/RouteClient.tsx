@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Navigation2, Users, MapPin, Clock, Plus, Map, Edit, Trash2 } from "lucide-react";
 import { createRoute, updateRoute, deleteRoute } from "./actions";
+import { useRouter } from "next/navigation";
 
 type RouteData = {
   id: string;
@@ -12,12 +13,20 @@ type RouteData = {
   assignments: any[];
 };
 
-export default function RouteClient({ routes, tenantId }: { routes: any[], tenantId: string }) {
+type VehicleOpt = { id: string; registrationNumber: string; capacity: number; status: string };
+type DriverOpt = { id: string; firstName: string; lastName: string };
+
+export default function RouteClient({ routes, vehicles, drivers }: { routes: any[], vehicles: VehicleOpt[], drivers: DriverOpt[] }) {
+  const router = useRouter();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRoute, setEditingRoute] = useState<any>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
   const [formData, setFormData] = useState({
     routeName: "",
     vehiclePlate: "",
+    driverId: "",
     costPerTerm: 0,
   });
 
@@ -27,6 +36,7 @@ export default function RouteClient({ routes, tenantId }: { routes: any[], tenan
       setFormData({
         routeName: route.routeName,
         vehiclePlate: route.vehiclePlate || "",
+        driverId: route.driverId || "",
         costPerTerm: route.costPerTerm || 0,
       });
     } else {
@@ -34,46 +44,48 @@ export default function RouteClient({ routes, tenantId }: { routes: any[], tenan
       setFormData({
         routeName: "",
         vehiclePlate: "",
+        driverId: "",
         costPerTerm: 0,
       });
     }
+    setFormError("");
     setIsModalOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingRoute) {
-      await updateRoute(editingRoute.id, {
-        routeName: formData.routeName,
-        vehiclePlate: formData.vehiclePlate,
-        costPerTerm: Number(formData.costPerTerm),
-      });
-    } else {
-      await createRoute({
-        tenantId,
-        routeName: formData.routeName,
-        vehiclePlate: formData.vehiclePlate,
-        costPerTerm: Number(formData.costPerTerm),
-      });
-    }
+    setFormError("");
+    if (!formData.routeName.trim()) { setFormError("Route name is required."); return; }
+    if (Number(formData.costPerTerm) < 0) { setFormError("Cost per term must be 0 or more."); return; }
+    setSaving(true);
+    const payload = {
+      routeName: formData.routeName,
+      vehiclePlate: formData.vehiclePlate || null,
+      driverId: formData.driverId || null,
+      costPerTerm: Number(formData.costPerTerm),
+    };
+    const res = editingRoute ? await updateRoute(editingRoute.id, payload) : await createRoute(payload);
+    setSaving(false);
+    if (!res.success) { setFormError(res.error); return; }
     setIsModalOpen(false);
+    setNotice(editingRoute ? "Route updated." : "Route created.");
+    router.refresh();
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this route?")) {
-      await deleteRoute(id);
-    }
+    if (!confirm("Are you sure you want to delete this route?")) return;
+    const res = await deleteRoute(id);
+    if (!res.success) { alert(res.error); return; }
+    setNotice("Route deleted.");
+    router.refresh();
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
       <div className="flex justify-between items-center mb-2">
          <h2 className="text-lg font-black text-slate-800">Transport Routes</h2>
          <div className="flex gap-2">
-            <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-               <Map className="w-4 h-4" />
-               Route Map
-            </button>
             <button 
               onClick={() => handleOpenModal()}
               className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20"
@@ -114,7 +126,7 @@ export default function RouteClient({ routes, tenantId }: { routes: any[], tenan
                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1">
                         <Users className="w-3 h-3" /> Students Assigned
                      </p>
-                     <p className="text-xl font-black text-slate-800">{route.assignments?.length || 0}</p>
+                     <p className="text-xl font-black text-slate-800">{route.assignments?.length || 0}{(() => { const v = vehicles.find(x => x.registrationNumber === route.vehiclePlate); return v ? <span className="text-sm font-bold text-slate-400"> / {v.capacity} seats</span> : null; })()}</p>
                   </div>
                   <div className="bg-slate-50/50 rounded-xl p-3 border border-slate-100">
                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1">
@@ -156,6 +168,7 @@ export default function RouteClient({ routes, tenantId }: { routes: any[], tenan
               {editingRoute ? "Edit Route" : "Create Route"}
             </h3>
             <form onSubmit={handleSubmit} className="space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Route Name</label>
                 <input
@@ -168,19 +181,36 @@ export default function RouteClient({ routes, tenantId }: { routes: any[], tenan
                 />
               </div>
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">Vehicle Plate</label>
-                <input
-                  type="text"
+                <label className="block text-sm font-bold text-slate-700 mb-1">Vehicle</label>
+                <select
                   value={formData.vehiclePlate}
                   onChange={(e) => setFormData({ ...formData, vehiclePlate: e.target.value })}
                   className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-900"
-                  placeholder="e.g. KBC 123Z"
-                />
+                >
+                  <option value="">{vehicles.length ? "Not assigned" : "No vehicles - add one on the Vehicles tab"}</option>
+                  {vehicles.map(v => (
+                    <option key={v.id} value={v.registrationNumber}>{v.registrationNumber} ({v.capacity} seats{v.status !== "ACTIVE" ? ", " + v.status.toLowerCase() : ""})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1">Driver</label>
+                <select
+                  value={formData.driverId}
+                  onChange={(e) => setFormData({ ...formData, driverId: e.target.value })}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-900"
+                >
+                  <option value="">Unassigned</option>
+                  {drivers.map(d => (
+                    <option key={d.id} value={d.id}>{d.firstName} {d.lastName}</option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Cost Per Term (KES)</label>
                 <input
                   type="number"
+                  min={0}
                   value={formData.costPerTerm}
                   onChange={(e) => setFormData({ ...formData, costPerTerm: Number(e.target.value) })}
                   className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-900"
@@ -197,9 +227,10 @@ export default function RouteClient({ routes, tenantId }: { routes: any[], tenan
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-primary-900 text-white font-bold rounded-xl hover:bg-primary-800 transition-colors"
+                  disabled={saving}
+                  className="px-4 py-2 bg-primary-900 text-white font-bold rounded-xl hover:bg-primary-800 transition-colors disabled:opacity-50"
                 >
-                  {editingRoute ? "Save Changes" : "Create Route"}
+                  {saving ? "Saving..." : editingRoute ? "Save Changes" : "Create Route"}
                 </button>
               </div>
             </form>

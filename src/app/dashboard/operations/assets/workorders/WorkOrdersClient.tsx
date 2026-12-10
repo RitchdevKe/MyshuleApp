@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { ClipboardList, Search, Filter, Plus, Wrench, CircleDashed, Clock, CheckCircle2, User, Building, Monitor, AlertCircle, X, Trash2 } from "lucide-react";
+import { ClipboardList, Search, Plus, Wrench, CircleDashed, Clock, CheckCircle2, User, Building, Monitor, AlertCircle, X, Trash2 } from "lucide-react";
 import { createWorkOrder, updateWorkOrderStatus, deleteWorkOrder } from "./actions";
 
 type WorkOrder = {
@@ -18,7 +18,7 @@ type WorkOrder = {
 };
 
 type Facility = { id: string; name: string };
-type Asset = { id: string; name: string };
+type Asset = { id: string; name: string; assetTag?: string; facilityId?: string | null };
 
 export default function WorkOrdersClient({
   initialWorkOrders,
@@ -35,6 +35,8 @@ export default function WorkOrdersClient({
   
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const [newWO, setNewWO] = useState({
     title: "",
@@ -67,44 +69,52 @@ export default function WorkOrdersClient({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setError("");
     try {
-      await createWorkOrder(newWO);
+      const res = await createWorkOrder(newWO);
+      if (!res.ok) { setError(res.error); return; }
+      setWorkOrders((prev) => [res.data as WorkOrder, ...prev]);
+      setNotice(res.message || "Work order created.");
       setIsCreateModalOpen(false);
       setNewWO({ title: "", description: "", priority: "MEDIUM", assignedTo: "", facilityId: "", assetId: "" });
-      // We could refresh data by just relying on server actions to revalidatePath,
-      // but since we are holding state we'd need router.refresh()
-      window.location.reload();
     } catch (error) {
       console.error(error);
+      setError("Could not create the work order. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleStatusChange = async (id: string, newStatus: string) => {
+    const before = workOrders;
+    setWorkOrders(workOrders.map(w => w.id === id ? { ...w, status: newStatus } : w));
     try {
-      // Optimistic update
-      setWorkOrders(workOrders.map(w => w.id === id ? { ...w, status: newStatus } : w));
-      await updateWorkOrderStatus(id, newStatus);
+      const res = await updateWorkOrderStatus(id, newStatus);
+      if (!res.ok) { setWorkOrders(before); alert(res.error); return; }
+      setNotice("Status updated.");
     } catch (error) {
       console.error(error);
-      window.location.reload();
+      setWorkOrders(before);
+      alert("Could not update the status.");
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Are you sure you want to delete this work order?")) return;
     try {
-      setWorkOrders(workOrders.filter(w => w.id !== id));
-      await deleteWorkOrder(id);
+      const res = await deleteWorkOrder(id);
+      if (!res.ok) { alert(res.error); return; }
+      setWorkOrders((prev) => prev.filter(w => w.id !== id));
+      setNotice(res.message || "Deleted.");
     } catch (error) {
       console.error(error);
-      window.location.reload();
+      alert("Could not delete the work order.");
     }
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       {/* Top Cards for Aggregated Data */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200/60 flex items-center gap-4">
@@ -156,7 +166,7 @@ export default function WorkOrdersClient({
                  <p className="text-sm font-medium text-slate-500">Helpdesk tracker for asset breakages and facility repairs.</p>
               </div>
            </div>
-           <button onClick={() => setIsCreateModalOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
+           <button onClick={() => { setError(""); setIsCreateModalOpen(true); }} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
               <Plus className="w-4 h-4" />
               Create Work Order
            </button>
@@ -203,7 +213,7 @@ export default function WorkOrdersClient({
                <tbody className="divide-y divide-slate-100">
                  {filteredWorkOrders.length === 0 ? (
                    <tr>
-                     <td colSpan={5} className="py-8 text-center text-slate-500 text-sm">No work orders found.</td>
+                     <td colSpan={5} className="py-8 text-center text-slate-500 text-sm">{workOrders.length ? "No work orders match your filters." : "No work orders yet. Click New Work Order to log a repair or job."}</td>
                    </tr>
                  ) : filteredWorkOrders.map((wo) => (
                    <tr key={wo.id} className="hover:bg-slate-50/50 transition-colors group">
@@ -287,6 +297,7 @@ export default function WorkOrdersClient({
             </div>
             
             <form onSubmit={handleCreate} className="p-6 overflow-y-auto flex-1 space-y-4">
+              {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Title</label>
                 <input required type="text" value={newWO.title} onChange={e => setNewWO({...newWO, title: e.target.value})} className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-900 text-sm" placeholder="E.g. Broken Projector" />
@@ -325,10 +336,10 @@ export default function WorkOrdersClient({
 
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Related Asset</label>
-                <select value={newWO.assetId} onChange={e => setNewWO({...newWO, assetId: e.target.value})} className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-900 text-sm">
+                <select value={newWO.assetId} onChange={e => { const a = assets.find((x) => x.id === e.target.value); setNewWO({ ...newWO, assetId: e.target.value, facilityId: newWO.facilityId || a?.facilityId || "" }); }} className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-900 text-sm">
                   <option value="">None / General</option>
                   {assets.map(a => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
+                    <option key={a.id} value={a.id}>{a.name}{a.assetTag ? ` (${a.assetTag})` : ""}</option>
                   ))}
                 </select>
               </div>

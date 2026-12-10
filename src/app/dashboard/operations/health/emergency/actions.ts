@@ -2,134 +2,128 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { requireTenantId } from "@/lib/tenant";
+import { getActor, stampCreate, stampUpdate, audit } from "@/lib/ownership";
+import { fail, okData, text, errMsg, studentOptions, findStudent, latestEnrollment, type Result } from "../_lib/server";
 
-const REVALIDATE_PATH = "/dashboard/operations/health/emergency";
+const PATH = "/dashboard/operations/health/emergency";
+const include = { student: { select: { firstName: true, lastName: true, ...latestEnrollment } } };
+
+type ContactRow = {
+  id: string; studentId: string; name: string; relationship: string; phoneNumber: string; alternativePhone: string | null;
+  email: string | null; priority: number; createdAt: Date;
+  student: { firstName: string; lastName: string; enrollments: { class: { name: string } }[] };
+};
+const view = (c: ContactRow) => ({
+  id: c.id,
+  studentId: c.studentId,
+  studentName: `${c.student.firstName} ${c.student.lastName}`,
+  grade: c.student.enrollments[0]?.class?.name ?? "N/A",
+  name: c.name,
+  relationship: c.relationship,
+  phoneNumber: c.phoneNumber,
+  alternativePhone: c.alternativePhone,
+  email: c.email,
+  priority: c.priority,
+  createdAt: c.createdAt.toISOString(),
+});
+export type ContactView = ReturnType<typeof view>;
 
 export async function getEmergencyContacts() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) return [];
-
+  const tenantId = await requireTenantId();
   const contacts = await prisma.emergencyContact.findMany({
-    where: { tenantId: tenant.id },
-    include: {
-      student: {
-        include: {
-          enrollments: {
-            include: { class: true },
-            orderBy: { academicYear: { startDate: "desc" } },
-            take: 1,
-          },
-        },
-      },
-    },
-    orderBy: { createdAt: "desc" },
+    where: { tenantId },
+    include,
+    orderBy: [{ createdAt: "desc" }],
   });
-
-  return contacts.map((c) => ({
-    id: c.id,
-    studentId: c.studentId,
-    studentName: `${c.student.firstName} ${c.student.lastName}`,
-    grade: c.student.enrollments[0]?.class?.name ?? "N/A",
-    name: c.name,
-    relationship: c.relationship,
-    phoneNumber: c.phoneNumber,
-    alternativePhone: c.alternativePhone,
-    email: c.email,
-    priority: c.priority,
-    createdAt: c.createdAt.toISOString(),
-  }));
+  return contacts.map(view);
 }
 
 export async function getEmergencyStats() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) return { totalContacts: 0, studentsWithContacts: 0, totalStudents: 0 };
-
-  const [totalContacts, studentsWithContacts, totalStudents] = await Promise.all([
-    prisma.emergencyContact.count({ where: { tenantId: tenant.id } }),
-    prisma.emergencyContact.groupBy({ by: ["studentId"], where: { tenantId: tenant.id } }).then(r => r.length),
-    prisma.student.count({ where: { tenantId: tenant.id, status: "ACTIVE" } }),
+  const tenantId = await requireTenantId();
+  const [totalContacts, covered, totalStudents] = await Promise.all([
+    prisma.emergencyContact.count({ where: { tenantId } }),
+    prisma.emergencyContact.groupBy({ by: ["studentId"], where: { tenantId, student: { status: "ACTIVE" } } }),
+    prisma.student.count({ where: { tenantId, status: "ACTIVE" } }),
   ]);
-
-  return { totalContacts, studentsWithContacts, totalStudents };
+  return { totalContacts, studentsWithContacts: covered.length, totalStudents };
 }
 
 export async function getStudentsForDropdown() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) return [];
-
-  const students = await prisma.student.findMany({
-    where: { tenantId: tenant.id, status: "ACTIVE" },
-    include: {
-      enrollments: {
-        include: { class: true },
-        orderBy: { academicYear: { startDate: "desc" } },
-        take: 1,
-      },
-    },
-    orderBy: { firstName: "asc" },
-  });
-
-  return students.map((s) => ({
-    id: s.id,
-    name: `${s.firstName} ${s.lastName}`,
-    admissionNumber: s.admissionNumber,
-    grade: s.enrollments[0]?.class?.name ?? "N/A",
-  }));
+  return studentOptions(await requireTenantId());
 }
 
-export async function createEmergencyContact(data: {
-  studentId: string;
-  name: string;
-  relationship: string;
-  phoneNumber: string;
-  alternativePhone?: string;
-  email?: string;
-  priority?: number;
-}) {
-  const student = await prisma.student.findUnique({
-    where: { id: data.studentId },
-    select: { tenantId: true },
-  });
-  if (!student) throw new Error("Student not found");
+type ContactInput = {
+  studentId?: string; name?: string; relationship?: string; phoneNumber?: string; alternativePhone?: string; email?: string; priority?: number;
+};
 
-  await prisma.emergencyContact.create({
-    data: {
-      tenantId: student.tenantId,
-      studentId: data.studentId,
-      name: data.name,
-      relationship: data.relationship,
-      phoneNumber: data.phoneNumber,
-      alternativePhone: data.alternativePhone || null,
-      email: data.email || null,
-      priority: data.priority || 1,
-    },
-  });
-  revalidatePath(REVALIDATE_PATH);
+const PHONE = /^\+?[0-9 ()-]{7,20}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function clean(data: ContactInput) {
+  const name = text(data?.name, 120);
+  const relationship = text(data?.relationship, 60);
+  const phoneNumber = text(data?.phoneNumber, 30);
+  const alternativePhone = text(data?.alternativePhone, 30);
+  const email = text(data?.email, 120);
+  if (!name) return { error: "Contact name is required." };
+  if (!relationship) return { error: "Relationship is required." };
+  if (!PHONE.test(phoneNumber)) return { error: "Enter a valid phone number." };
+  if (alternativePhone && !PHONE.test(alternativePhone)) return { error: "Alternative phone is not valid." };
+  if (email && !EMAIL.test(email)) return { error: "Email is not valid." };
+  const priority = Math.round(Number(data?.priority) || 1);
+  if (priority < 1 || priority > 9) return { error: "Priority must be between 1 and 9." };
+  return { fields: { name, relationship, phoneNumber, alternativePhone: alternativePhone || null, email: email || null, priority } };
 }
 
-export async function updateEmergencyContact(id: string, data: {
-  name?: string;
-  relationship?: string;
-  phoneNumber?: string;
-  alternativePhone?: string;
-  email?: string;
-  priority?: number;
-}) {
-  await prisma.emergencyContact.update({
-    where: { id },
-    data: {
-      ...(data.name && { name: data.name }),
-      ...(data.relationship && { relationship: data.relationship }),
-      ...(data.phoneNumber && { phoneNumber: data.phoneNumber }),
-      alternativePhone: data.alternativePhone || null,
-      email: data.email || null,
-      ...(data.priority && { priority: data.priority }),
-    },
-  });
-  revalidatePath(REVALIDATE_PATH);
+export async function createEmergencyContact(data: ContactInput): Promise<Result<ContactView>> {
+  try {
+    const c = clean(data);
+    if (!c.fields) return fail(c.error!);
+    const actor = await getActor();
+    const student = await findStudent(actor.tenantId, text(data?.studentId, 64));
+    if (!student) return fail("Select a student.");
+    const row = await prisma.emergencyContact.create({
+      data: { tenantId: actor.tenantId, ...stampCreate(actor), studentId: student.id, ...c.fields },
+      include,
+    });
+    await audit(actor, "CREATE", "EmergencyContact", row.id, { student: `${student.firstName} ${student.lastName}`, name: row.name, relationship: row.relationship });
+    revalidatePath(PATH);
+    return okData(view(row));
+  } catch (e) {
+    return fail(errMsg(e));
+  }
 }
 
-export async function deleteEmergencyContact(id: string) {
-  await prisma.emergencyContact.delete({ where: { id } });
-  revalidatePath(REVALIDATE_PATH);
+export async function updateEmergencyContact(id: string, data: ContactInput): Promise<Result<ContactView>> {
+  try {
+    const c = clean(data);
+    if (!c.fields) return fail(c.error!);
+    const actor = await getActor();
+    const res = await prisma.emergencyContact.updateMany({
+      where: { id: String(id), tenantId: actor.tenantId },
+      data: { ...c.fields, ...stampUpdate(actor) },
+    });
+    if (!res.count) return fail("Contact not found.");
+    await audit(actor, "UPDATE", "EmergencyContact", String(id), { name: c.fields.name, relationship: c.fields.relationship });
+    const row = await prisma.emergencyContact.findFirst({ where: { id: String(id), tenantId: actor.tenantId }, include });
+    revalidatePath(PATH);
+    return okData(view(row!));
+  } catch (e) {
+    return fail(errMsg(e));
+  }
+}
+
+export async function deleteEmergencyContact(id: string): Promise<Result> {
+  try {
+    const actor = await getActor();
+    const row = await prisma.emergencyContact.findFirst({ where: { id: String(id), tenantId: actor.tenantId }, select: { name: true, studentId: true } });
+    if (!row) return fail("Contact not found.");
+    await prisma.emergencyContact.deleteMany({ where: { id: String(id), tenantId: actor.tenantId } });
+    await audit(actor, "DELETE", "EmergencyContact", String(id), { studentId: row.studentId, name: row.name });
+    revalidatePath(PATH);
+    return okData(undefined);
+  } catch (e) {
+    return fail(errMsg(e));
+  }
 }

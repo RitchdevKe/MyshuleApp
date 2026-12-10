@@ -1,20 +1,18 @@
-"use server";
-
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
+import { fmtKES } from "../_lib/format";
+
+// Server-only loader (not a server action), always scoped to the signed-in school.
 
 export async function getInventoryOverviewData() {
-  const tenantId = "tenant-1"; // Assuming single tenant or we need to pass it, but usually these dashboards are mocked to a specific tenant if not authenticated, or we fetch the first tenant. Let's fetch the first tenant if not provided, or just don't filter by tenant if it's a generic dashboard for now. Wait, schema has tenantId required on everything. Let's get the first tenant.
-
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) {
-    throw new Error("No tenant found");
-  }
+  const tenant = { id: await requireTenantId() };
 
   // 1. Total Stock Value & Value by Category
   const items = await prisma.inventoryItem.findMany({
-    where: { tenantId: tenant.id },
+    where: { tenantId: tenant.id, status: "ACTIVE" },
     include: {
       inventoryBalances: true,
+      movements: { orderBy: { date: "desc" }, take: 1, select: { date: true } },
     }
   });
 
@@ -43,7 +41,7 @@ export async function getInventoryOverviewData() {
   const colors = ["bg-indigo-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-cyan-500", "bg-purple-500"];
   const stockCategories = categories.map((cat, index) => ({
     ...cat,
-    formattedValue: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0 }).format(cat.value),
+    formattedValue: fmtKES(cat.value),
     color: colors[index % colors.length],
   }));
 
@@ -64,16 +62,16 @@ export async function getInventoryOverviewData() {
         item: item.name,
         qty: totalQty,
         threshold: item.minStockLevel,
+        lastMove: item.movements[0]?.date ?? null,
       };
     })
     .filter(item => item.qty <= item.threshold && item.threshold > 0)
     .map(item => ({
       ...item,
       status: item.qty === 0 ? "Out of Stock" : "Low Stock",
-      time: "Just now", // In a real app we might look at last movement
+      time: item.lastMove ? `Last movement ${item.lastMove.toLocaleDateString("en-KE")}` : "No movements yet",
     }))
-    .sort((a, b) => a.qty - b.qty) // Sort by quantity (0 first)
-    .slice(0, 10); // top 10 alerts
+    .sort((a, b) => a.qty - b.qty); // Sort by quantity (0 first)
 
   const lowStockAlertsCount = alerts.length;
 
@@ -84,7 +82,8 @@ export async function getInventoryOverviewData() {
   const issuesYtd = await prisma.stockIssue.aggregate({
     where: {
       tenantId: tenant.id,
-      date: { gte: startOfYear }
+      date: { gte: startOfYear },
+      status: "COMPLETED",
     },
     _sum: {
       quantity: true
@@ -95,12 +94,12 @@ export async function getInventoryOverviewData() {
 
   return {
     totalValue,
-    formattedTotalValue: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact" }).format(totalValue),
+    formattedTotalValue: fmtKES(totalValue),
     activeSkusCount,
     storesCount,
     lowStockAlertsCount,
     itemsIssuedYtd,
     stockCategories,
-    recentAlerts: alerts,
+    recentAlerts: alerts.slice(0, 10),
   };
 }

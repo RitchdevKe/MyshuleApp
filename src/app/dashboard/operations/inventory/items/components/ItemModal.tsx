@@ -6,7 +6,7 @@ import { X } from "lucide-react";
 interface ItemModalProps {
   initialData: any;
   onClose: () => void;
-  onSave: (data: any) => Promise<void>;
+  onSave: (data: any) => Promise<string | void>;
 }
 
 export default function ItemModal({ initialData, onClose, onSave }: ItemModalProps) {
@@ -19,15 +19,18 @@ export default function ItemModal({ initialData, onClose, onSave }: ItemModalPro
     unitCost: initialData?.unitCost || 0,
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    await onSave({
+    setError("");
+    const err = await onSave({
       ...formData,
       minStockLevel: Number(formData.minStockLevel),
       unitCost: Number(formData.unitCost),
     });
+    if (err) setError(err);
     setLoading(false);
   };
 
@@ -47,6 +50,7 @@ export default function ItemModal({ initialData, onClose, onSave }: ItemModalPro
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <label className="text-xs font-bold text-slate-500 uppercase">SKU Code</label>

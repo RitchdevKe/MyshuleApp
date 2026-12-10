@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import {
   FileText,
   Search,
-  Filter,
   Plus,
   User,
   AlertTriangle,
@@ -22,7 +21,6 @@ import {
   updateMedicalRecord,
   deleteMedicalRecord,
 } from "./actions";
-import { useRouter } from "next/navigation";
 
 type MedicalRecordWithStudent = {
   id: string;
@@ -63,8 +61,10 @@ export default function MedicalRecordsClient({
   initialRecords: MedicalRecordWithStudent[];
   initialStudents: StudentOption[];
 }) {
-  const router = useRouter();
   const [records, setRecords] = useState(initialRecords);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("All Severities");
 
@@ -137,8 +137,9 @@ export default function MedicalRecordsClient({
     return matchesSearch;
   });
 
-  // Students available for new records (no existing medical record)
-  const availableStudents = initialStudents.filter((s) => !s.medicalRecord);
+  // Students available for new records (no existing medical record, including ones added this session)
+  const withRecord = new Set(records.map((r) => r.studentId));
+  const availableStudents = initialStudents.filter((s) => !withRecord.has(s.id));
 
   // --- Modal handlers ---
   const handleOpenModal = (record: MedicalRecordWithStudent | null = null) => {
@@ -165,6 +166,7 @@ export default function MedicalRecordsClient({
         notes: "",
       });
     }
+    setError("");
     setIsModalOpen(true);
   };
 
@@ -175,21 +177,23 @@ export default function MedicalRecordsClient({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editMode && !formData.studentId) { setError("Select a student."); return; }
+    setError("");
     setLoading(true);
     try {
       if (editMode && selectedRecord) {
-        const updated = await updateMedicalRecord(selectedRecord.id, {
+        const res = await updateMedicalRecord(selectedRecord.id, {
           bloodGroup: formData.bloodGroup,
           allergies: formData.allergies,
           conditions: formData.conditions,
           immunizations: formData.immunizations,
           notes: formData.notes,
         });
-        setRecords(
-          records.map((r) => (r.id === selectedRecord.id ? updated : r))
-        );
+        if (!res.ok) { setError(res.error); return; }
+        setRecords((prev) => prev.map((r) => (r.id === res.data.id ? res.data : r)));
+        flash("Medical record updated.");
       } else {
-        const created = await createMedicalRecord({
+        const res = await createMedicalRecord({
           studentId: formData.studentId,
           bloodGroup: formData.bloodGroup,
           allergies: formData.allergies,
@@ -197,33 +201,27 @@ export default function MedicalRecordsClient({
           immunizations: formData.immunizations,
           notes: formData.notes,
         });
-        setRecords([created, ...records]);
+        if (!res.ok) { setError(res.error); return; }
+        setRecords((prev) => [res.data, ...prev]);
+        flash("Medical record created.");
       }
       handleCloseModal();
-      router.refresh();
-    } catch (err) {
-      console.error(err);
-      alert("Failed to save medical record.");
     } finally {
       setLoading(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this medical record?")) {
-      try {
-        await deleteMedicalRecord(id);
-        setRecords(records.filter((r) => r.id !== id));
-        router.refresh();
-      } catch (err) {
-        console.error(err);
-        alert("Failed to delete medical record.");
-      }
-    }
+    if (!confirm("Are you sure you want to delete this medical record?")) return;
+    const res = await deleteMedicalRecord(id);
+    if (!res.ok) { alert(res.error); return; }
+    setRecords((prev) => prev.filter((r) => r.id !== id));
+    flash("Medical record deleted.");
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div role="status" className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>}
       {/* Top Stat Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-slate-200/80 p-5 shadow-sm">
@@ -334,10 +332,6 @@ export default function MedicalRecordsClient({
               <option>Medium Risk</option>
               <option>Low Risk</option>
             </select>
-            <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-              <Filter className="w-4 h-4" />
-              Filter
-            </button>
           </div>
         </div>
 
@@ -608,6 +602,7 @@ export default function MedicalRecordsClient({
                 />
               </div>
 
+              {error && <p role="alert" className="text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">{error}</p>}
               <div className="pt-4 flex justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"

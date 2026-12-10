@@ -25,10 +25,10 @@ export default function LibraryLayout({ children }: { children: React.ReactNode 
             <p className="text-sm font-medium mt-1 text-primary-100">Manage catalogue, book circulation, and library members.</p>
           </div>
           <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-bold text-sm transition-all shadow-sm">
+            <Link href="/dashboard/operations/library/circulation" className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-bold text-sm transition-all shadow-sm">
               <ScanLine className="w-4 h-4" />
-              Scan Book
-            </button>
+              Issue / Return
+            </Link>
           </div>
         </div>
 

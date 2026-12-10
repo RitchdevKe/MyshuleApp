@@ -18,9 +18,9 @@ export default function ItemsClient({ initialItems }: { initialItems: any[] }) {
   }, [initialItems]);
 
   const categories = useMemo(() => {
-    const cats = new Set(initialItems.map(i => i.category));
+    const cats = new Set(items.map(i => i.category));
     return ["All Categories", ...Array.from(cats)];
-  }, [initialItems]);
+  }, [items]);
 
   const filteredItems = useMemo(() => {
     return items.filter(item => {
@@ -32,34 +32,40 @@ export default function ItemsClient({ initialItems }: { initialItems: any[] }) {
     });
   }, [items, search, categoryFilter]);
 
-  const handleSave = async (data: any) => {
+  const [notice, setNotice] = useState("");
+
+  const handleSave = async (data: any): Promise<string | void> => {
     try {
-      if (editingItem) {
-        await updateInventoryItem(editingItem.id, data);
-      } else {
-        await createInventoryItem(data);
-      }
+      const res = editingItem ? await updateInventoryItem(editingItem.id, data) : await createInventoryItem(data);
+      if (!res.ok) return res.error;
+      const row = res.data as any;
+      if (row) setItems((prev) => (editingItem ? prev.map((i) => (i.id === row.id ? row : i)) : [row, ...prev]));
+      setNotice(res.message || "Saved.");
       setIsModalOpen(false);
       setEditingItem(null);
     } catch (error) {
       console.error("Failed to save item", error);
-      alert("Error saving item");
+      return "Could not save the item. Please try again.";
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm("Are you sure you want to delete this item?")) {
+    if (window.confirm("Remove this item? Items with stock history are archived instead of deleted.")) {
       try {
-        await deleteInventoryItem(id);
+        const res = await deleteInventoryItem(id);
+        if (!res.ok) { alert(res.error); return; }
+        setItems((prev) => prev.filter((i) => i.id !== id));
+        setNotice(res.message || "Removed.");
       } catch (error) {
         console.error("Failed to delete item", error);
-        alert("Error deleting item");
+        alert("Could not remove the item.");
       }
     }
   };
 
   return (
     <>
+      {notice && <div className="mb-4 px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
            <div className="flex items-center gap-4">
@@ -99,10 +105,6 @@ export default function ItemsClient({ initialItems }: { initialItems: any[] }) {
               >
                  {categories.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
            </div>
         </div>
         
@@ -171,7 +173,7 @@ export default function ItemsClient({ initialItems }: { initialItems: any[] }) {
               {filteredItems.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500 text-sm">
-                    No items found matching your criteria.
+                    {items.length ? "No items match your search." : "No inventory items yet. Click Add to create your first SKU."}
                   </td>
                 </tr>
               )}

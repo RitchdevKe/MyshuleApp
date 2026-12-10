@@ -15,6 +15,14 @@ interface Visit {
   treatment: string | null;
   handledBy: string | null;
   status: string;
+  addedBy?: string | null;
+}
+
+/** ISO instant -> value for <input type="datetime-local"> in the browser's time zone. */
+function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 interface Student {
@@ -36,39 +44,46 @@ export default function VisitsClient({ initialVisits, initialStudents }: { initi
 
   const [form, setForm] = useState({ studentId: "", visitDate: "", reason: "", diagnosis: "", treatment: "", handledBy: "", status: "PENDING" });
 
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
+
   const openCreate = () => {
     setEditing(null);
-    setForm({ studentId: "", visitDate: new Date().toISOString().slice(0, 16), reason: "", diagnosis: "", treatment: "", handledBy: "", status: "PENDING" });
+    setError("");
+    setForm({ studentId: "", visitDate: toLocalInput(new Date().toISOString()), reason: "", diagnosis: "", treatment: "", handledBy: "", status: "PENDING" });
     setShowModal(true);
   };
 
   const openEdit = (v: Visit) => {
     setEditing(v);
-    setForm({ studentId: v.studentId, visitDate: v.visitDate.slice(0, 16), reason: v.reason, diagnosis: v.diagnosis || "", treatment: v.treatment || "", handledBy: v.handledBy || "", status: v.status });
+    setError("");
+    setForm({ studentId: v.studentId, visitDate: toLocalInput(v.visitDate), reason: v.reason, diagnosis: v.diagnosis || "", treatment: v.treatment || "", handledBy: v.handledBy || "", status: v.status });
     setShowModal(true);
   };
 
   const handleSave = async () => {
-    if (!form.reason) return;
+    if (!editing && !form.studentId) { setError("Select a student."); return; }
+    if (!form.reason.trim()) { setError("Reason / symptom is required."); return; }
+    setError("");
     setLoading(true);
     try {
-      if (editing) {
-        await updateClinicVisit(editing.id, form);
-        setVisits(prev => prev.map(v => v.id === editing.id ? { ...v, ...form, studentName: v.studentName, grade: v.grade } : v));
-      } else {
-        if (!form.studentId) return;
-        await createClinicVisit(form);
-        const student = initialStudents.find(s => s.id === form.studentId);
-        setVisits(prev => [{ id: `temp-${Date.now()}`, studentId: form.studentId, studentName: student?.name || "", grade: student?.grade || "", visitDate: form.visitDate, reason: form.reason, diagnosis: form.diagnosis || null, treatment: form.treatment || null, handledBy: form.handledBy || null, status: form.status }, ...prev]);
-      }
+      // datetime-local is local time; send an ISO instant so the server stores the right moment.
+      const payload = { ...form, visitDate: form.visitDate ? new Date(form.visitDate).toISOString() : "" };
+      const res = editing ? await updateClinicVisit(editing.id, payload) : await createClinicVisit(payload);
+      if (!res.ok) { setError(res.error); return; }
+      setVisits(prev => editing ? prev.map(v => v.id === res.data.id ? res.data : v) : [res.data, ...prev]);
+      flash(editing ? "Visit updated." : "Visit logged.");
       setShowModal(false);
     } finally { setLoading(false); }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this visit?")) return;
-    await deleteClinicVisit(id);
+    const res = await deleteClinicVisit(id);
+    if (!res.ok) { alert(res.error); return; }
     setVisits(prev => prev.filter(v => v.id !== id));
+    flash("Visit deleted.");
   };
 
   const filtered = visits.filter(v => {
@@ -88,6 +103,7 @@ export default function VisitsClient({ initialVisits, initialStudents }: { initi
 
   return (
     <>
+      {notice && <div role="status" className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
@@ -129,7 +145,7 @@ export default function VisitsClient({ initialVisits, initialStudents }: { initi
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.length === 0 && (
-                  <tr><td colSpan={5} className="py-12 text-center text-slate-400 text-sm">No visits found.</td></tr>
+                  <tr><td colSpan={5} className="py-12 text-center text-slate-400 text-sm">{visits.length === 0 ? "No clinic visits logged yet. Click \"Log New Visit\" to record one." : "No visits match your search."}</td></tr>
                 )}
                 {filtered.map(visit => (
                   <tr key={visit.id} className="hover:bg-slate-50/50 transition-colors group">
@@ -149,6 +165,7 @@ export default function VisitsClient({ initialVisits, initialStudents }: { initi
                     <td className="py-4 px-6">
                       <p className="font-bold text-slate-700 text-sm mb-0.5">Symptom: <span className="text-primary-700">{visit.reason}</span></p>
                       {visit.treatment && <p className="text-xs text-slate-500 line-clamp-1">Rx: {visit.treatment}</p>}
+                      {visit.addedBy && <p className="text-[10px] text-slate-400 mt-0.5">Added by {visit.addedBy}</p>}
                     </td>
                     <td className="py-4 px-6">
                       <span className={`inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-black uppercase tracking-wider rounded-lg ${statusBadge(visit.status)}`}>
@@ -222,6 +239,7 @@ export default function VisitsClient({ initialVisits, initialStudents }: { initi
                 </div>
               </div>
             </div>
+            {error && <p role="alert" className="mx-5 mb-1 text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">{error}</p>}
             <div className="p-5 border-t border-slate-200 flex justify-end gap-3">
               <button onClick={() => setShowModal(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
               <button onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl disabled:opacity-50">{loading ? "Saving..." : "Save"}</button>

@@ -1,141 +1,87 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { revalidatePath } from "next/cache";
+import { getActor, stampCreate, stampUpdate, audit } from "@/lib/ownership";
+
+const STATUSES = ["PRESENT", "ABSENT", "LEAVE"];
+
+function dayRange(date: Date) {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(date);
+  end.setHours(23, 59, 59, 999);
+  return { gte: start, lte: end };
+}
+
+function fail(e: unknown) {
+  return { success: false as const, error: e instanceof Error ? e.message : "Something went wrong." };
+}
 
 export async function getAttendance(date: Date) {
   try {
-    const startOfDay = new Date(date);
-    startOfDay.setHours(0,0,0,0);
-    const endOfDay = new Date(date);
-    endOfDay.setHours(23,59,59,999);
-
+    const actor = await getActor();
     const records = await prisma.boardingAttendance.findMany({
-      where: {
-         date: {
-           gte: startOfDay,
-           lte: endOfDay,
-         }
-      },
-      include: {
-        student: {
-          include: {
-            hostelAllocation: {
-              include: {
-                hostel: true,
-                room: true,
-              }
-            }
-          }
-        }
-      },
+      where: { tenantId: actor.tenantId, date: dayRange(date) },
+      select: { id: true, studentId: true, status: true, notes: true, updatedAt: true },
       orderBy: { createdAt: "desc" },
     });
-    return { success: true, data: records };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+    return { success: true as const, data: records };
+  } catch (error) {
+    return fail(error);
   }
 }
 
-export async function markAttendance(data: {
-  studentId: string;
-  status: string;
-  notes?: string;
-}) {
+export async function markAttendance(data: { studentId: string; status: string; notes?: string }) {
   try {
-    const tenant = await prisma.tenant.findFirst();
-    if (!tenant) throw new Error("No tenant found");
+    if (!STATUSES.includes(data.status)) throw new Error("Choose Present, Absent or Leave.");
+    const actor = await getActor();
+    const t = actor.tenantId;
+    // Only students with an active bed in this school can be marked.
+    const alloc = await prisma.hostelAllocation.findFirst({ where: { tenantId: t, studentId: data.studentId, status: "ACTIVE" } });
+    if (!alloc) throw new Error("This student has no active hostel allocation.");
 
-    const startOfDay = new Date();
-    startOfDay.setHours(0,0,0,0);
-    const endOfDay = new Date();
-    endOfDay.setHours(23,59,59,999);
-    
-    let record = await prisma.boardingAttendance.findFirst({
-       where: {
-          studentId: data.studentId,
-          date: {
-             gte: startOfDay,
-             lte: endOfDay
-          }
-       }
-    });
-    
-    if (record) {
-       record = await prisma.boardingAttendance.update({
-          where: { id: record.id },
-          data: { status: data.status, notes: data.notes }
-       });
+    const existing = await prisma.boardingAttendance.findFirst({ where: { tenantId: t, studentId: data.studentId, date: dayRange(new Date()) } });
+    let id: string;
+    if (existing) {
+      await prisma.boardingAttendance.updateMany({
+        where: { id: existing.id, tenantId: t },
+        data: { status: data.status, notes: data.notes ?? existing.notes, ...stampUpdate(actor) },
+      });
+      id = existing.id;
+      await audit(actor, "UPDATE", "BoardingAttendance", id, { studentId: data.studentId, status: data.status });
     } else {
-       record = await prisma.boardingAttendance.create({
-         data: {
-            tenantId: tenant.id,
-            studentId: data.studentId,
-            status: data.status,
-            notes: data.notes,
-            date: new Date(),
-         },
-       });
+      const created = await prisma.boardingAttendance.create({
+        data: { tenantId: t, ...stampCreate(actor), studentId: data.studentId, status: data.status, notes: data.notes, date: new Date() },
+      });
+      id = created.id;
+      await audit(actor, "CREATE", "BoardingAttendance", id, { studentId: data.studentId, status: data.status });
     }
-    
-    revalidatePath("/dashboard/operations/hostel/attendance");
-    return { success: true, data: record };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+    const record = await prisma.boardingAttendance.findFirst({
+      where: { id, tenantId: t },
+      select: { id: true, studentId: true, status: true, notes: true, updatedAt: true },
+    });
+    return { success: true as const, data: record! };
+  } catch (error) {
+    return fail(error);
   }
 }
 
 export async function getBoardingStudents() {
-   try {
-      const students = await prisma.student.findMany({
-         where: {
-            hostelAllocation: {
-               status: "ACTIVE"
-            }
-         },
-         include: {
-            hostelAllocation: {
-               include: {
-                  hostel: true,
-                  room: true
-               }
-            }
-         }
-      });
-      return { success: true, data: students };
-   } catch (error: any) {
-      return { success: false, error: error.message };
-   }
-}
-
-export async function getAttendanceStats(date: Date) {
-   try {
-       const totalBoarders = await prisma.hostelAllocation.count({
-          where: { status: "ACTIVE" }
-       });
-       
-       const startOfDay = new Date(date);
-       startOfDay.setHours(0,0,0,0);
-       const endOfDay = new Date(date);
-       endOfDay.setHours(23,59,59,999);
-
-       const attendance = await prisma.boardingAttendance.findMany({
-          where: {
-            date: {
-               gte: startOfDay,
-               lte: endOfDay,
-            }
-          }
-       });
-       
-       const present = attendance.filter(a => a.status === 'PRESENT').length;
-       const absent = attendance.filter(a => a.status === 'ABSENT').length;
-       const onLeave = attendance.filter(a => a.status === 'LEAVE').length;
-       
-       const unrecorded = totalBoarders - attendance.length;
-       
-       return { success: true, data: { totalBoarders, present, absent, onLeave, unrecorded } };
-   } catch (error: any) {
-       return { success: false, error: error.message };
-   }
+  try {
+    const actor = await getActor();
+    const students = await prisma.student.findMany({
+      where: { tenantId: actor.tenantId, hostelAllocation: { status: "ACTIVE", tenantId: actor.tenantId } },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        admissionNumber: true,
+        hostelAllocation: { select: { hostel: { select: { name: true } }, room: { select: { roomNumber: true } } } },
+      },
+      orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+    });
+    return { success: true as const, data: students };
+  } catch (error) {
+    return fail(error);
+  }
 }

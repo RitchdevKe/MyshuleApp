@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Building2, Search, Filter, Map, Plus, Users, DoorOpen, Wrench, ShieldAlert, X, Edit, Trash2 } from "lucide-react";
+import { Building2, Search, Plus, Monitor, Users, DoorOpen, Wrench, ShieldAlert, X, Edit, Trash2 } from "lucide-react";
 import { createFacility, updateFacility, deleteFacility } from "./actions";
 
 type Facility = {
@@ -11,15 +11,14 @@ type Facility = {
   capacity: number | null;
   location: string | null;
   status: string;
+  _count?: { assets: number; workOrders: number; inspections: number };
 };
 
-export default function FacilitiesClient({
-  tenantId,
-  facilities,
-}: {
-  tenantId: string;
-  facilities: Facility[];
-}) {
+export default function FacilitiesClient({ facilities: initial }: { facilities: Facility[] }) {
+  const [facilities, setFacilities] = useState<Facility[]>(initial);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingFacility, setEditingFacility] = useState<Facility | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -62,6 +61,7 @@ export default function FacilitiesClient({
         status: "ACTIVE",
       });
     }
+    setError("");
     setIsModalOpen(true);
   };
 
@@ -72,22 +72,34 @@ export default function FacilitiesClient({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingFacility) {
-      await updateFacility(editingFacility.id, formData);
-    } else {
-      await createFacility({ tenantId, ...formData });
+    setSaving(true);
+    setError("");
+    try {
+      const res = editingFacility ? await updateFacility(editingFacility.id, formData) : await createFacility(formData);
+      if (!res.ok) { setError(res.error); return; }
+      const row = res.data as Facility;
+      setFacilities((prev) => (editingFacility ? prev.map((f) => (f.id === row.id ? row : f)) : [row, ...prev]));
+      setNotice(res.message || "Saved.");
+      handleCloseModal();
+    } catch {
+      setError("Could not save the facility. Please try again.");
+    } finally {
+      setSaving(false);
     }
-    handleCloseModal();
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this facility?")) {
-      await deleteFacility(id);
-    }
+    if (!confirm("Delete this facility? Facilities with linked assets or history are marked inactive instead.")) return;
+    const res = await deleteFacility(id);
+    if (!res.ok) { alert(res.error); return; }
+    if (res.data?.archived) setFacilities((prev) => prev.map((f) => (f.id === id ? { ...f, status: "INACTIVE" } : f)));
+    else setFacilities((prev) => prev.filter((f) => f.id !== id));
+    setNotice(res.message || "Done.");
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       {/* Top Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 p-6 flex items-center gap-4 shadow-sm">
@@ -133,10 +145,6 @@ export default function FacilitiesClient({
             </div>
           </div>
           <div className="flex gap-2">
-            <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-              <Map className="w-4 h-4" />
-              View Map
-            </button>
             <button
               onClick={() => handleOpenModal()}
               className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20"
@@ -159,17 +167,13 @@ export default function FacilitiesClient({
             />
           </div>
           <div className="flex gap-2">
-            <select className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
-              <option>All Blocks</option>
-            </select>
-            <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-              <Filter className="w-4 h-4" />
-              Filter
-            </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 p-6 bg-slate-50/30">
+          {filteredFacilities.length === 0 && (
+            <p className="col-span-full py-8 text-center text-sm font-medium text-slate-500">{facilities.length ? "No facilities match your search." : "No facilities yet. Click Add Space to create one."}</p>
+          )}
           {filteredFacilities.map((facility) => (
             <div
               key={facility.id}
@@ -206,7 +210,13 @@ export default function FacilitiesClient({
                   <span className="text-slate-500 font-medium flex items-center gap-1">
                     <Users className="w-3.5 h-3.5" /> Max Capacity
                   </span>
-                  <span className="font-bold text-slate-700">{facility.capacity || 0} pax</span>
+                  <span className="font-bold text-slate-700">{facility.capacity ?? "-"}{facility.capacity != null ? " pax" : ""}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-500 font-medium flex items-center gap-1">
+                    <Monitor className="w-3.5 h-3.5" /> Assets / Work orders / Inspections
+                  </span>
+                  <span className="font-bold text-slate-700">{facility._count?.assets ?? 0} / {facility._count?.workOrders ?? 0} / {facility._count?.inspections ?? 0}</span>
                 </div>
               </div>
 
@@ -244,6 +254,7 @@ export default function FacilitiesClient({
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-1">Facility Name</label>
                 <input
@@ -316,9 +327,10 @@ export default function FacilitiesClient({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-primary-900 text-white font-semibold rounded-xl hover:bg-primary-800 transition-colors shadow-sm"
+                  disabled={saving}
+                  className="disabled:opacity-50 px-5 py-2 bg-primary-900 text-white font-semibold rounded-xl hover:bg-primary-800 transition-colors shadow-sm"
                 >
-                  {editingFacility ? "Save Changes" : "Create Facility"}
+                  {saving ? "Saving..." : editingFacility ? "Save Changes" : "Create Facility"}
                 </button>
               </div>
             </form>

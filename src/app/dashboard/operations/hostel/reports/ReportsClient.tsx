@@ -32,12 +32,6 @@ export default function ReportsClient({
   occupancyByHostel: OccupancyData[],
   attendanceTrend: AttendanceTrend[]
 }) {
-  const reports = [
-    { id: "REP-91", title: "Monthly Occupancy Summary", type: "Occupancy", date: "Aug 01, 2024", size: "1.2 MB" },
-    { id: "REP-92", title: "Attendance Deficits", type: "Attendance", date: "Jul 31, 2024", size: "840 KB" },
-    { id: "REP-93", title: "Maintenance Request Log", type: "Facilities", date: "Jul 15, 2024", size: "2.5 MB" },
-    { id: "REP-94", title: "Fee Default Analysis", type: "Financial", date: "Jul 01, 2024", size: "1.8 MB" },
-  ];
 
   return (
     <div className="space-y-6">
@@ -119,28 +113,19 @@ export default function ReportsClient({
             </div>
          </div>
 
-         <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4">Generated Reports</h3>
-         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {reports.map(report => (
-               <div key={report.id} className="flex items-center justify-between p-4 bg-white border border-slate-200/60 rounded-2xl hover:border-primary-500/30 transition-colors group cursor-pointer">
-                  <div className="flex items-start gap-3">
-                     <div className="p-2 bg-slate-50 rounded-lg text-slate-400 group-hover:text-primary-600 transition-colors">
-                        <FileText className="w-5 h-5" />
-                     </div>
-                     <div>
-                        <h4 className="font-bold text-slate-800 text-sm">{report.title}</h4>
-                        <div className="flex items-center gap-2 mt-1">
-                           <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider bg-slate-100 px-1.5 py-0.5 rounded">{report.type}</span>
-                           <span className="text-xs font-medium text-slate-500">{report.date} • {report.size}</span>
-                        </div>
-                     </div>
-                  </div>
-                  <button className="text-slate-400 hover:text-primary-600 bg-slate-50 hover:bg-primary-50 p-2 rounded-xl transition-colors">
-                     <Download className="w-4 h-4" />
-                  </button>
-               </div>
-            ))}
-         </div>
+         <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4">Export</h3>
+         <button
+           onClick={() => {
+             const rows = [["Hostel", "Capacity (beds)", "Allocated", "Occupancy %"], ...occupancyByHostel.map((h: any) => [h.name, String(h.capacity), String(h.allocated), h.occupancyRate.toFixed(1)])];
+             const csv = rows.map(r => r.map(c => "\"" + String(c).replace(/"/g, "\"\"") + "\"").join(",")).join("\n");
+             const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+             const link = document.createElement("a"); link.href = url; link.download = "hostel-occupancy.csv"; link.click(); URL.revokeObjectURL(url);
+           }}
+           disabled={occupancyByHostel.length === 0}
+           className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm shadow-sm disabled:opacity-50"
+         >
+           <Download className="w-4 h-4" /> Download occupancy (CSV)
+         </button>
       </div>
     </div>
   );

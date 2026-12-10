@@ -1,8 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { MonitorSmartphone, Search, Filter, Upload, Download, FileText, Headphones, Video, CheckCircle2, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { MonitorSmartphone, Search, Upload, Download, FileText, Headphones, Video, CheckCircle2, Trash2 } from "lucide-react";
 import { createDigitalResource, deleteDigitalResource, downloadDigitalResource } from "./actions";
 
 type DigitalResource = {
@@ -13,15 +12,20 @@ type DigitalResource = {
   size: string | null;
   status: string;
   downloads: number;
+  url: string | null;
   createdAt: Date;
 };
 
 export default function DigitalLibraryClient({ initialResources }: { initialResources: DigitalResource[] }) {
-  const router = useRouter();
   const [resources, setResources] = useState(initialResources);
   const [search, setSearch] = useState("");
+  const [formatFilter, setFormatFilter] = useState("All Formats");
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [formData, setFormData] = useState({ title: "", author: "", type: "PDF (E-Book)", size: "0 MB" });
+  const [formData, setFormData] = useState({ title: "", author: "", type: "PDF (E-Book)", size: "", url: "" });
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
 
   useEffect(() => {
     setResources(initialResources);
@@ -34,43 +38,52 @@ export default function DigitalLibraryClient({ initialResources }: { initialReso
     return <FileText className="w-5 h-5 text-slate-500" />;
   };
 
-  const filteredResources = resources.filter(r => 
+  const filteredResources = resources.filter(r => (formatFilter === "All Formats" || r.type === formatFilter) && (
     r.title.toLowerCase().includes(search.toLowerCase()) || 
     (r.author && r.author.toLowerCase().includes(search.toLowerCase())) ||
     r.type.toLowerCase().includes(search.toLowerCase())
-  );
+  ));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    await createDigitalResource({
+    if (saving) return;
+    setSaving(true);
+    setFormError("");
+    const res = await createDigitalResource({
       title: formData.title,
       author: formData.author,
       type: formData.type,
       size: formData.size,
-      status: "Active"
+      url: formData.url,
     });
+    setSaving(false);
+    if (!res.success) { setFormError(res.error); return; }
+    setResources(prev => [res.data, ...prev]);
     setIsModalOpen(false);
-    setFormData({ title: "", author: "", type: "PDF (E-Book)", size: "0 MB" });
-    router.refresh();
+    setFormData({ title: "", author: "", type: "PDF (E-Book)", size: "", url: "" });
+    flash("Resource added.");
   };
 
   const handleDelete = async (id: string) => {
-    // Optimistic UI update
-    setResources(resources.filter(r => r.id !== id));
-    await deleteDigitalResource(id);
-    router.refresh();
+    if (!confirm("Delete this resource?")) return;
+    const res = await deleteDigitalResource(id);
+    if (!res.success) { alert(res.error); return; }
+    setResources(prev => prev.filter(r => r.id !== id));
+    flash("Resource deleted.");
   };
 
   const handleDownload = async (id: string) => {
-    // Optimistic UI update
-    setResources(resources.map(r => r.id === id ? { ...r, downloads: r.downloads + 1 } : r));
-    await downloadDigitalResource(id);
-    router.refresh();
+    // Open the tab synchronously so pop-up blockers allow it, then point it at the link.
+    const win = window.open("about:blank", "_blank");
+    const res = await downloadDigitalResource(id);
+    if (!res.success || !res.data.url) { win?.close(); alert(res.success ? "This resource has no link." : res.error); return; }
+    if (win) win.location.href = res.data.url;
+    setResources(prev => prev.map(r => r.id === id ? { ...r, downloads: r.downloads + 1 } : r));
   };
 
   return (
     <div className="space-y-6">
-      {/* Top Cards (Requirement 3: Update the Top Cards to show real aggregated data) */}
+      {notice && <div role="status" className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-sm flex items-center gap-4">
           <div className="p-4 bg-primary-50 text-primary-600 rounded-2xl">
@@ -113,7 +126,7 @@ export default function DigitalLibraryClient({ initialResources }: { initialReso
               </div>
            </div>
            <button 
-             onClick={() => setIsModalOpen(true)}
+             onClick={() => { setFormError(""); setIsModalOpen(true); }}
              className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20"
            >
               <Upload className="w-4 h-4" />
@@ -133,17 +146,15 @@ export default function DigitalLibraryClient({ initialResources }: { initialReso
               />
            </div>
            <div className="flex gap-2">
-              <select className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
+              <select value={formatFilter} onChange={(e) => setFormatFilter(e.target.value)} className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
                  <option>All Formats</option>
+                 <option>Web link</option>
                  <option>PDF (E-Book)</option>
                  <option>PDF (Document)</option>
                  <option>MP3 (Audiobook)</option>
                  <option>MP4 (Video)</option>
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
+
            </div>
         </div>
         
@@ -209,7 +220,7 @@ export default function DigitalLibraryClient({ initialResources }: { initialReso
                  {filteredResources.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-500">
-                         No resources found.
+                         {resources.length === 0 ? "No digital resources yet. Click \"Upload Resource\" to add a link." : "No resources match your search."}
                       </td>
                     </tr>
                  )}
@@ -255,10 +266,21 @@ export default function DigitalLibraryClient({ initialResources }: { initialReso
                   <option>PDF (Document)</option>
                   <option>MP3 (Audiobook)</option>
                   <option>MP4 (Video)</option>
+                  <option>Web link</option>
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">File Size (mock)</label>
+                <label className="block text-sm font-bold text-slate-700 mb-1">Link (URL) *</label>
+                <input 
+                  type="url" 
+                  placeholder="https://..."
+                  className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900 focus:outline-none"
+                  value={formData.url}
+                  onChange={(e) => setFormData({...formData, url: e.target.value})}
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1">File size (optional)</label>
                 <input 
                   type="text" 
                   className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900 focus:outline-none"
@@ -267,6 +289,7 @@ export default function DigitalLibraryClient({ initialResources }: { initialReso
                 />
               </div>
               
+              {formError && <p role="alert" className="text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">{formError}</p>}
               <div className="flex justify-end gap-3 mt-6">
                 <button 
                   type="button" 
@@ -277,9 +300,10 @@ export default function DigitalLibraryClient({ initialResources }: { initialReso
                 </button>
                 <button 
                   type="submit" 
-                  className="px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold transition-colors"
+                  disabled={saving}
+                  className="px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold transition-colors disabled:opacity-50"
                 >
-                  Save Resource
+                  {saving ? "Saving..." : "Save Resource"}
                 </button>
               </div>
             </form>

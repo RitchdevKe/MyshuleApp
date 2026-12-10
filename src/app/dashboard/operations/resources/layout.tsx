@@ -25,10 +25,10 @@ export default function ResourcesLayout({ children }: { children: React.ReactNod
             <p className="text-sm text-slate-500 font-medium mt-1">Manage facility bookings, equipment checkout, and resource utilization.</p>
           </div>
           <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-5 py-3 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
+            <Link href="/dashboard/operations/resources/bookings" className="flex items-center gap-2 px-5 py-3 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
               <Plus className="w-4 h-4" />
               Book Resource
-            </button>
+            </Link>
           </div>
         </div>
 

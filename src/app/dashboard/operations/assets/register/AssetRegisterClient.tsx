@@ -3,14 +3,21 @@
 import React, { useState } from "react";
 import { Monitor, Search, Filter, Plus, ArrowRight, Tag, ShieldCheck, AlertCircle, Edit, Trash2, X, DollarSign, Activity, Wrench } from "lucide-react";
 import { createAsset, updateAsset, deleteAsset } from "./actions";
+import { fmtKES } from "../../inventory/_lib/format";
 
 export default function AssetRegisterClient({ 
   initialAssets, 
-  stats, 
-  tenantId,
   facilities 
 }: any) {
-  const [assets, setAssets] = useState(initialAssets);
+  const [assets, setAssets] = useState<any[]>(initialAssets);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  const stats = {
+    totalAssets: assets.length,
+    assetsInMaintenance: assets.filter((a) => a.status === "MAINTENANCE").length,
+    totalValue: assets.reduce((s, a) => s + (a.purchaseCost || 0), 0),
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All Categories");
   
@@ -52,14 +59,15 @@ export default function AssetRegisterClient({
       setEditingAsset(null);
       setFormData({
         name: "",
-        assetTag: `AST-${new Date().getFullYear()}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`,
+        assetTag: `AST-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`,
         category: "Vehicles",
         status: "ACTIVE",
         condition: "GOOD",
         purchaseCost: 0,
-        facilityId: facilities[0]?.id || ""
+        facilityId: ""
       });
     }
+    setError("");
     setIsModalOpen(true);
   };
 
@@ -70,44 +78,46 @@ export default function AssetRegisterClient({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
+    setError("");
     try {
       const dataToSubmit = {
         ...formData,
         purchaseCost: Number(formData.purchaseCost),
-        facilityId: formData.facilityId === "" ? undefined : formData.facilityId
+        facilityId: formData.facilityId || null,
       };
-
-      if (editingAsset) {
-        const updated = await updateAsset(editingAsset.id, dataToSubmit);
-        setAssets(assets.map((a: any) => a.id === editingAsset.id ? { ...a, ...updated, facility: facilities.find((f:any) => f.id === updated.facilityId) } : a));
-      } else {
-        const created = await createAsset({
-          tenantId,
-          ...dataToSubmit
-        });
-        setAssets([{ ...created, facility: facilities.find((f:any) => f.id === created.facilityId) }, ...assets]);
-      }
+      const res = editingAsset ? await updateAsset(editingAsset.id, dataToSubmit) : await createAsset(dataToSubmit);
+      if (!res.ok) { setError(res.error); return; }
+      const row = res.data as any;
+      setAssets((prev) => (editingAsset ? prev.map((a) => (a.id === row.id ? row : a)) : [row, ...prev]));
+      setNotice(res.message || "Saved.");
       handleCloseModal();
     } catch (error) {
       console.error("Failed to save asset", error);
-      alert("Error saving asset");
+      setError("Could not save the asset. Please try again.");
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this asset?")) {
+    if (confirm("Delete this asset? Assets with maintenance or work-order history are retired instead.")) {
       try {
-        await deleteAsset(id);
-        setAssets(assets.filter((a: any) => a.id !== id));
+        const res = await deleteAsset(id);
+        if (!res.ok) { alert(res.error); return; }
+        if (res.data?.archived) setAssets((prev) => prev.map((a) => (a.id === id ? { ...a, status: "RETIRED" } : a)));
+        else setAssets((prev) => prev.filter((a) => a.id !== id));
+        setNotice(res.message || "Done.");
       } catch (error) {
         console.error("Failed to delete asset", error);
-        alert("Error deleting asset");
+        alert("Could not delete the asset.");
       }
     }
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       {/* Top Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-sm flex items-center gap-4">
@@ -134,7 +144,7 @@ export default function AssetRegisterClient({
           </div>
           <div>
             <p className="text-sm font-medium text-slate-500">Total Value</p>
-            <h3 className="text-2xl font-black text-slate-800">${stats.totalValue.toLocaleString()}</h3>
+            <h3 className="text-2xl font-black text-slate-800">{fmtKES(stats.totalValue)}</h3>
           </div>
         </div>
       </div>
@@ -221,7 +231,7 @@ export default function AssetRegisterClient({
                      </span>
                   </td>
                   <td className="py-4 px-6">
-                    <p className="font-bold text-slate-700 text-sm">${asset.purchaseCost.toLocaleString()}</p>
+                    <p className="font-bold text-slate-700 text-sm">{fmtKES(asset.purchaseCost)}</p>
                   </td>
                   <td className="py-4 px-6">
                     <span className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg ${
@@ -249,7 +259,7 @@ export default function AssetRegisterClient({
               {filteredAssets.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500 font-medium">
-                    No assets found.
+                    {assets.length ? "No assets match your filters." : "No assets registered yet. Click Register Asset to add one."}
                   </td>
                 </tr>
               )}
@@ -270,6 +280,7 @@ export default function AssetRegisterClient({
             
             <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
               <div className="p-6 overflow-y-auto space-y-4">
+                {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
                 <div className="space-y-1.5">
                   <label className="text-sm font-bold text-slate-700">Asset Tag</label>
                   <input required type="text" value={formData.assetTag} onChange={e => setFormData({...formData, assetTag: e.target.value})} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-600" />
@@ -288,7 +299,7 @@ export default function AssetRegisterClient({
                     </select>
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-sm font-bold text-slate-700">Purchase Cost ($)</label>
+                    <label className="text-sm font-bold text-slate-700">Purchase Cost (KES)</label>
                     <input type="number" value={formData.purchaseCost} onChange={e => setFormData({...formData, purchaseCost: Number(e.target.value)})} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-600" />
                   </div>
                 </div>
@@ -330,7 +341,7 @@ export default function AssetRegisterClient({
                 <button type="button" onClick={handleCloseModal} className="px-5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl font-bold text-sm hover:bg-slate-50 transition-colors">
                   Cancel
                 </button>
-                <button type="submit" className="px-5 py-2.5 bg-primary-900 text-white rounded-xl font-bold text-sm hover:bg-primary-800 transition-colors shadow-sm shadow-primary-900/20">
+                <button type="submit" disabled={saving} className="disabled:opacity-50 px-5 py-2.5 bg-primary-900 text-white rounded-xl font-bold text-sm hover:bg-primary-800 transition-colors shadow-sm shadow-primary-900/20">
                   {editingAsset ? "Save Changes" : "Register Asset"}
                 </button>
               </div>

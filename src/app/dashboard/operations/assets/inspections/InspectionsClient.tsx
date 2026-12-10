@@ -3,18 +3,17 @@
 import React, { useState } from "react";
 import { ShieldAlert, Search, Filter, Plus, FileText, CheckCircle2, XCircle, AlertTriangle, FileBadge, Trash2, Edit } from "lucide-react";
 import { createInspection, updateInspection, deleteInspection } from "./actions";
-import { useRouter } from "next/navigation";
 
 export default function InspectionsClient({ 
-  inspections, 
+  inspections: initial, 
   facilities,
-  tenantId 
 }: { 
   inspections: any[]; 
   facilities: any[];
-  tenantId: string;
 }) {
-  const router = useRouter();
+  const [inspections, setInspections] = useState<any[]>(initial);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
 
@@ -66,6 +65,7 @@ export default function InspectionsClient({
         date: new Date().toISOString().split('T')[0],
       });
     }
+    setError("");
     setIsModalOpen(true);
   };
 
@@ -77,30 +77,33 @@ export default function InspectionsClient({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setError("");
     try {
-      if (editingInspection) {
-        await updateInspection(editingInspection.id, formData);
-      } else {
-        await createInspection(tenantId, formData);
-      }
+      const res = editingInspection ? await updateInspection(editingInspection.id, formData) : await createInspection(formData);
+      if (!res.ok) { setError(res.error); return; }
+      const row = res.data as any;
+      setInspections((prev) => (editingInspection ? prev.map((i) => (i.id === row.id ? row : i)) : [row, ...prev]));
+      setNotice(res.message || "Saved.");
       handleCloseModal();
-      router.refresh();
     } catch (error) {
       console.error(error);
+      setError("Could not save the inspection. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this inspection?")) {
-      await deleteInspection(id);
-      router.refresh();
-    }
+    if (!confirm("Delete this inspection?")) return;
+    const res = await deleteInspection(id);
+    if (!res.ok) { alert(res.error); return; }
+    setInspections((prev) => prev.filter((i) => i.id !== id));
+    setNotice(res.message || "Deleted.");
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       {/* Top Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
@@ -194,7 +197,7 @@ export default function InspectionsClient({
                <tbody className="divide-y divide-slate-100">
                  {filteredInspections.length === 0 ? (
                    <tr>
-                     <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">No inspections found.</td>
+                     <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">{inspections.length ? "No inspections match your filters." : "No inspections yet. Click New Inspection to record one."}</td>
                    </tr>
                  ) : (
                    filteredInspections.map((insp) => (
@@ -254,6 +257,8 @@ export default function InspectionsClient({
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
+              {facilities.length === 0 && <p className="text-sm font-bold text-amber-700 bg-amber-50 rounded-xl px-3 py-2">No facilities yet. Add one under Facilities first.</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Facility</label>
                 <select

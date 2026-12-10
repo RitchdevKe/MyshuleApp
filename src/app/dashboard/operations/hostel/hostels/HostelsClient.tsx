@@ -5,7 +5,7 @@ import { Home, Search, Filter, Plus, Shield, Edit, Trash, X, Building, Users } f
 import { createHostel, updateHostel, deleteHostel } from "./actions";
 import { useRouter } from "next/navigation";
 
-export default function HostelsClient({ tenantId, initialHostels }: { tenantId: string, initialHostels: any[] }) {
+export default function HostelsClient({ initialHostels }: { initialHostels: any[] }) {
   const router = useRouter();
   const [hostels, setHostels] = useState(initialHostels);
   const [search, setSearch] = useState("");
@@ -24,6 +24,8 @@ export default function HostelsClient({ tenantId, initialHostels }: { tenantId: 
   });
 
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const totalHostels = hostels.length;
   const totalCapacity = hostels.reduce((acc, curr) => acc + curr.capacity, 0);
@@ -62,6 +64,7 @@ export default function HostelsClient({ tenantId, initialHostels }: { tenantId: 
         status: "ACTIVE"
       });
     }
+    setFormError("");
     setIsModalOpen(true);
   };
 
@@ -72,53 +75,45 @@ export default function HostelsClient({ tenantId, initialHostels }: { tenantId: 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
+    if (!formData.name.trim()) { setFormError("Hostel name is required."); return; }
+    if (!Number.isInteger(Number(formData.capacity)) || Number(formData.capacity) < 0) { setFormError("Capacity must be a whole number of 0 or more."); return; }
     setLoading(true);
-    try {
-      if (editMode && selectedHostel) {
-        const updated = await updateHostel(selectedHostel.id, {
-          name: formData.name,
-          type: formData.type,
-          capacity: Number(formData.capacity),
-          warden: formData.warden,
-          status: formData.status
-        });
-        setHostels(hostels.map(h => h.id === selectedHostel.id ? { ...h, ...updated, _count: h._count } : h));
-      } else {
-        const created = await createHostel({
-          tenantId,
-          name: formData.name,
-          type: formData.type,
-          capacity: Number(formData.capacity),
-          warden: formData.warden,
-          status: formData.status
-        });
-        setHostels([{ ...created, _count: { allocations: 0 } }, ...hostels]);
-      }
-      handleCloseModal();
-      router.refresh();
-    } catch (err) {
-      console.error(err);
-      alert("Failed to save hostel.");
-    } finally {
-      setLoading(false);
+    const payload = {
+      name: formData.name,
+      type: formData.type,
+      capacity: Number(formData.capacity),
+      warden: formData.warden,
+      status: formData.status
+    };
+    const res = editMode && selectedHostel
+      ? await updateHostel(selectedHostel.id, payload)
+      : await createHostel(payload);
+    setLoading(false);
+    if (!res.success) { setFormError(res.error); return; }
+    if (editMode && selectedHostel) {
+      setHostels(hostels.map(h => h.id === selectedHostel.id ? { ...h, ...res.data, _count: h._count } : h));
+      setNotice("Hostel updated.");
+    } else {
+      setHostels([{ ...res.data, _count: { allocations: 0 } }, ...hostels]);
+      setNotice("Hostel created.");
     }
+    handleCloseModal();
+    router.refresh();
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this hostel?")) {
-      try {
-        await deleteHostel(id);
-        setHostels(hostels.filter(h => h.id !== id));
-        router.refresh();
-      } catch (err) {
-        console.error(err);
-        alert("Failed to delete hostel.");
-      }
-    }
+    if (!confirm("Are you sure you want to delete this hostel? Its rooms will be deleted too.")) return;
+    const res = await deleteHostel(id);
+    if (!res.success) { setNotice(""); alert(res.error); return; }
+    setHostels(hostels.filter(h => h.id !== id));
+    setNotice("Hostel deleted.");
+    router.refresh();
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl border border-slate-200/80 p-5 shadow-sm">
           <div className="flex items-center gap-4">
@@ -208,10 +203,7 @@ export default function HostelsClient({ tenantId, initialHostels }: { tenantId: 
                  <option>Girls</option>
                  <option>Mixed</option>
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
+              
            </div>
         </div>
         
@@ -318,6 +310,7 @@ export default function HostelsClient({ tenantId, initialHostels }: { tenantId: 
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Hostel Name *</label>
                 <input 

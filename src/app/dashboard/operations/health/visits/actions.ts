@@ -2,180 +2,144 @@
 
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { requireTenantId } from "@/lib/tenant";
+import { getActor, stampCreate, stampUpdate, audit, userNames } from "@/lib/ownership";
+import { fail, okData, text, errMsg, parseDate, studentOptions, findStudent, latestEnrollment, type Result } from "../_lib/server";
 
-const REVALIDATE_PATH = "/dashboard/operations/health/visits";
+const PATH = "/dashboard/operations/health/visits";
+const STATUSES = ["PENDING", "COMPLETED", "REFERRED"];
 
-export async function getClinicVisits() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) return [];
+const include = { student: { select: { firstName: true, lastName: true, admissionNumber: true, ...latestEnrollment } } };
 
-  const visits = await prisma.clinicVisit.findMany({
-    where: { tenantId: tenant.id },
-    include: {
-      student: {
-        include: {
-          enrollments: {
-            include: { class: true },
-            orderBy: { academicYear: { startDate: "desc" } },
-            take: 1,
-          },
-        },
-      },
-    },
-    orderBy: { visitDate: "desc" },
-  });
+type VisitRow = {
+  id: string; studentId: string; visitDate: Date; reason: string; diagnosis: string | null; treatment: string | null;
+  handledBy: string | null; status: string; createdAt: Date; updatedAt: Date; createdById: string | null;
+  student: { firstName: string; lastName: string; admissionNumber: string; enrollments: { class: { name: string } }[] };
+};
 
-  return visits.map((v) => ({
+function view(v: VisitRow, names?: Map<string, string>) {
+  return {
     id: v.id,
     studentId: v.studentId,
     studentName: `${v.student.firstName} ${v.student.lastName}`,
-    grade:
-      v.student.enrollments[0]?.class?.name ??
-      `ADM-${v.student.admissionNumber}`,
+    grade: v.student.enrollments[0]?.class?.name ?? `ADM-${v.student.admissionNumber}`,
     visitDate: v.visitDate.toISOString(),
     reason: v.reason,
     diagnosis: v.diagnosis,
     treatment: v.treatment,
     handledBy: v.handledBy,
     status: v.status,
+    addedBy: v.createdById ? names?.get(v.createdById) ?? null : null,
     createdAt: v.createdAt.toISOString(),
     updatedAt: v.updatedAt.toISOString(),
-  }));
+  };
+}
+export type VisitView = ReturnType<typeof view>;
+
+export async function getClinicVisits(studentId?: string) {
+  const tenantId = await requireTenantId();
+  const visits = await prisma.clinicVisit.findMany({
+    where: { tenantId, ...(studentId ? { studentId } : {}) },
+    include,
+    orderBy: { visitDate: "desc" },
+  });
+  const names = await userNames(tenantId, visits.map((v) => v.createdById));
+  return visits.map((v) => view(v, names));
 }
 
 export async function getVisitStats() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant)
-    return {
-      totalVisits: 0,
-      pendingVisits: 0,
-      completedVisits: 0,
-      referredVisits: 0,
-      todayVisits: 0,
-    };
-
+  const tenantId = await requireTenantId();
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
-
-  const [allVisits, todayVisits] = await Promise.all([
-    prisma.clinicVisit.findMany({
-      where: { tenantId: tenant.id },
-      select: { status: true },
-    }),
-    prisma.clinicVisit.count({
-      where: {
-        tenantId: tenant.id,
-        visitDate: { gte: todayStart },
-      },
-    }),
+  const [byStatus, todayVisits] = await Promise.all([
+    prisma.clinicVisit.groupBy({ by: ["status"], where: { tenantId }, _count: { _all: true } }),
+    prisma.clinicVisit.count({ where: { tenantId, visitDate: { gte: todayStart } } }),
   ]);
-
-  const totalVisits = allVisits.length;
-  const pendingVisits = allVisits.filter((v) => v.status === "PENDING").length;
-  const completedVisits = allVisits.filter(
-    (v) => v.status === "COMPLETED"
-  ).length;
-  const referredVisits = allVisits.filter(
-    (v) => v.status === "REFERRED"
-  ).length;
-
+  const count = (s: string) => byStatus.find((b) => b.status === s)?._count._all ?? 0;
   return {
-    totalVisits,
-    pendingVisits,
-    completedVisits,
-    referredVisits,
+    totalVisits: byStatus.reduce((n, b) => n + b._count._all, 0),
+    pendingVisits: count("PENDING"),
+    completedVisits: count("COMPLETED"),
+    referredVisits: count("REFERRED"),
     todayVisits,
   };
 }
 
 export async function getStudentsForDropdown() {
-  const tenant = await prisma.tenant.findFirst();
-  if (!tenant) return [];
-
-  const students = await prisma.student.findMany({
-    where: { tenantId: tenant.id, status: "ACTIVE" },
-    include: {
-      enrollments: {
-        include: { class: true },
-        orderBy: { academicYear: { startDate: "desc" } },
-        take: 1,
-      },
-    },
-    orderBy: { firstName: "asc" },
-  });
-
-  return students.map((s) => ({
-    id: s.id,
-    name: `${s.firstName} ${s.lastName}`,
-    admissionNumber: s.admissionNumber,
-    grade: s.enrollments[0]?.class?.name ?? "N/A",
-  }));
+  return studentOptions(await requireTenantId());
 }
 
-export async function createClinicVisit(data: {
-  studentId: string;
-  visitDate?: string;
-  reason: string;
-  diagnosis?: string;
-  treatment?: string;
-  handledBy?: string;
-  status?: string;
-}) {
-  const student = await prisma.student.findUnique({
-    where: { id: data.studentId },
-    select: { tenantId: true },
-  });
+type VisitInput = {
+  studentId?: string; visitDate?: string; reason?: string; diagnosis?: string; treatment?: string; handledBy?: string; status?: string;
+};
 
-  if (!student) throw new Error("Student not found");
-
-  await prisma.clinicVisit.create({
-    data: {
-      tenantId: student.tenantId,
-      studentId: data.studentId,
-      visitDate: data.visitDate ? new Date(data.visitDate) : new Date(),
-      reason: data.reason,
-      diagnosis: data.diagnosis || null,
-      treatment: data.treatment || null,
-      handledBy: data.handledBy || null,
-      status: data.status || "PENDING",
+function clean(data: VisitInput) {
+  const reason = text(data?.reason, 300);
+  if (!reason) return { error: "Reason / symptom is required." };
+  const visitDate = data?.visitDate ? parseDate(data.visitDate) : new Date();
+  if (!visitDate) return { error: "Visit date is not valid." };
+  if (visitDate.getTime() > Date.now() + 60 * 60 * 1000) return { error: "Visit date cannot be in the future." };
+  return {
+    fields: {
+      visitDate,
+      reason,
+      diagnosis: text(data?.diagnosis, 300) || null,
+      treatment: text(data?.treatment, 300) || null,
+      handledBy: text(data?.handledBy, 120) || null,
+      status: STATUSES.includes(String(data?.status)) ? String(data.status) : "PENDING",
     },
-  });
-
-  revalidatePath(REVALIDATE_PATH);
+  };
 }
 
-export async function updateClinicVisit(
-  id: string,
-  data: {
-    studentId?: string;
-    visitDate?: string;
-    reason?: string;
-    diagnosis?: string;
-    treatment?: string;
-    handledBy?: string;
-    status?: string;
+export async function createClinicVisit(data: VisitInput): Promise<Result<VisitView>> {
+  try {
+    const c = clean(data);
+    if (!c.fields) return fail(c.error!);
+    const actor = await getActor();
+    const student = await findStudent(actor.tenantId, text(data?.studentId, 64));
+    if (!student) return fail("Select a student.");
+    const row = await prisma.clinicVisit.create({
+      data: { tenantId: actor.tenantId, ...stampCreate(actor), studentId: student.id, ...c.fields },
+      include,
+    });
+    await audit(actor, "CREATE", "ClinicVisit", row.id, { student: `${student.firstName} ${student.lastName}`, reason: row.reason, status: row.status });
+    revalidatePath(PATH);
+    return okData(view(row, new Map([[actor.userId, actor.name]])));
+  } catch (e) {
+    return fail(errMsg(e));
   }
-) {
-  await prisma.clinicVisit.update({
-    where: { id },
-    data: {
-      ...(data.studentId && { studentId: data.studentId }),
-      ...(data.visitDate && { visitDate: new Date(data.visitDate) }),
-      ...(data.reason !== undefined && { reason: data.reason }),
-      diagnosis: data.diagnosis || null,
-      treatment: data.treatment || null,
-      handledBy: data.handledBy || null,
-      ...(data.status && { status: data.status }),
-    },
-  });
-
-  revalidatePath(REVALIDATE_PATH);
 }
 
-export async function deleteClinicVisit(id: string) {
-  await prisma.clinicVisit.delete({
-    where: { id },
-  });
+export async function updateClinicVisit(id: string, data: VisitInput): Promise<Result<VisitView>> {
+  try {
+    const c = clean(data);
+    if (!c.fields) return fail(c.error!);
+    const actor = await getActor();
+    const res = await prisma.clinicVisit.updateMany({
+      where: { id: String(id), tenantId: actor.tenantId },
+      data: { ...c.fields, ...stampUpdate(actor) },
+    });
+    if (!res.count) return fail("Visit not found.");
+    await audit(actor, "UPDATE", "ClinicVisit", String(id), { reason: c.fields.reason, status: c.fields.status });
+    const row = await prisma.clinicVisit.findFirst({ where: { id: String(id), tenantId: actor.tenantId }, include });
+    const names = await userNames(actor.tenantId, [row!.createdById]);
+    revalidatePath(PATH);
+    return okData(view(row!, names));
+  } catch (e) {
+    return fail(errMsg(e));
+  }
+}
 
-  revalidatePath(REVALIDATE_PATH);
+export async function deleteClinicVisit(id: string): Promise<Result> {
+  try {
+    const actor = await getActor();
+    const row = await prisma.clinicVisit.findFirst({ where: { id: String(id), tenantId: actor.tenantId }, select: { reason: true, studentId: true } });
+    if (!row) return fail("Visit not found.");
+    await prisma.clinicVisit.deleteMany({ where: { id: String(id), tenantId: actor.tenantId } });
+    await audit(actor, "DELETE", "ClinicVisit", String(id), { studentId: row.studentId, reason: row.reason });
+    revalidatePath(PATH);
+    return okData(undefined);
+  } catch (e) {
+    return fail(errMsg(e));
+  }
 }

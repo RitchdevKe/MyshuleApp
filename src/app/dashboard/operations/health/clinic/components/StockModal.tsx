@@ -32,11 +32,12 @@ export default function StockModal({
   );
   const [status, setStatus] = useState(initialData?.status || "IN_STOCK");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!itemName.trim()) return;
-
+    if (!itemName.trim()) { setError("Item name is required."); return; }
+    setError("");
     setSaving(true);
     try {
       await onSave({
@@ -47,8 +48,7 @@ export default function StockModal({
         status,
       });
     } catch (error) {
-      console.error("Failed to save item", error);
-      alert("Error saving item. Please try again.");
+      setError(error instanceof Error ? error.message : "Error saving item. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -140,6 +140,9 @@ export default function StockModal({
             </div>
           </div>
 
+          {error && (
+            <p role="alert" className="text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">{error}</p>
+          )}
           <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
             <button
               type="button"

@@ -26,10 +26,10 @@ export default function InventoryLayout({ children }: { children: React.ReactNod
             <p className="text-sm font-medium mt-1 text-primary-100">Track stock levels, manage multiple stores, and monitor stock movements.</p>
           </div>
           <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-bold text-sm transition-all shadow-sm">
+            <Link href="/dashboard/operations/inventory/issues" className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-bold text-sm transition-all shadow-sm">
               <Plus className="w-4 h-4" />
               Issue Stock
-            </button>
+            </Link>
           </div>
         </div>
 

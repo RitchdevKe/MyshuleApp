@@ -1,13 +1,20 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Truck, Search, Filter, Plus, Clock, Calendar, CheckCircle2, ChevronRight, User, X } from "lucide-react";
 import { format } from "date-fns";
-import { createTrip } from "./actions";
+import { createTrip, updateTripStatus, deleteTrip } from "./actions";
 
 export default function TripsClient({ initialTrips, routes, vehicles, drivers }: { initialTrips: any[], routes: any[], vehicles: any[], drivers: any[] }) {
+  const router = useRouter();
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState("");
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   // Form state
   const [formData, setFormData] = useState({
@@ -21,36 +28,57 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.routeId || !formData.vehicleId) return;
-    
-    try {
-      const newTrip = await createTrip({
-        routeId: formData.routeId,
-        vehicleId: formData.vehicleId,
-        driverId: formData.driverId || undefined,
-        date: new Date(`${formData.date}T${formData.time || "00:00"}`),
-        status: formData.status,
-        notes: formData.time
-      });
-      // Optionally we could reload or just optimistically add to the state:
-      // Since it revalidates, if we refresh the page it will show. But for instant UI:
-      // We can also fetch the relationships but the server action returns just the base model.
-      // So let's rely on server action revalidation. 
-      window.location.reload(); 
-    } catch (err) {
-      console.error(err);
-    }
+    setFormError("");
+    if (!formData.routeId || !formData.vehicleId) { setFormError("Choose a route and a vehicle."); return; }
+    if (!formData.date) { setFormError("Choose a date."); return; }
+    setSaving(true);
+    const res = await createTrip({
+      routeId: formData.routeId,
+      vehicleId: formData.vehicleId,
+      driverId: formData.driverId || undefined,
+      date: formData.date,
+      status: formData.status,
+      notes: formData.time
+    });
+    setSaving(false);
+    if (!res.success) { setFormError(res.error); return; }
+    setIsModalOpen(false);
+    setNotice("Trip scheduled.");
+    router.refresh();
   };
 
-  const filteredTrips = initialTrips.filter(trip => 
-    trip.route?.name?.toLowerCase().includes(search.toLowerCase()) ||
-    trip.vehicle?.registrationNumber?.toLowerCase().includes(search.toLowerCase()) ||
-    trip.driver?.firstName?.toLowerCase().includes(search.toLowerCase()) ||
-    trip.driver?.lastName?.toLowerCase().includes(search.toLowerCase())
-  );
+  const handleStatus = async (id: string, status: string) => {
+    setBusyId(id);
+    const res = await updateTripStatus(id, status);
+    setBusyId("");
+    if (!res.success) { alert(res.error); return; }
+    setNotice("Trip status updated.");
+    router.refresh();
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm("Delete this trip?")) return;
+    setBusyId(id);
+    const res = await deleteTrip(id);
+    setBusyId("");
+    if (!res.success) { alert(res.error); return; }
+    setNotice("Trip deleted.");
+    router.refresh();
+  };
+
+  const filteredTrips = initialTrips.filter(trip => {
+    const q = search.toLowerCase();
+    const matches = !q ||
+      trip.route?.routeName?.toLowerCase().includes(q) ||
+      trip.vehicle?.registrationNumber?.toLowerCase().includes(q) ||
+      trip.driver?.firstName?.toLowerCase().includes(q) ||
+      trip.driver?.lastName?.toLowerCase().includes(q);
+    return matches && (statusFilter === "All" || trip.status === statusFilter);
+  });
 
   return (
     <div className="space-y-6">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
            <div className="flex items-center gap-4">
@@ -63,7 +91,7 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
               </div>
            </div>
            <button 
-              onClick={() => setIsModalOpen(true)}
+              onClick={() => { setFormError(""); setIsModalOpen(true); }}
               className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20"
            >
               <Plus className="w-4 h-4" />
@@ -76,22 +104,20 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input 
                 type="text" 
-                placeholder="Search by Trip Title, Vehicle, or Driver..." 
+                placeholder="Search by Route, Vehicle, or Driver..." 
                 className="w-full md:w-80 pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
            </div>
            <div className="flex gap-2">
-              <select className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
-                 <option>All Types</option>
-                 <option>Routine Runs</option>
-                 <option>Ad-hoc Trips</option>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
+                 <option value="All">All Statuses</option>
+                 <option value="SCHEDULED">Scheduled</option>
+                 <option value="IN_PROGRESS">In progress</option>
+                 <option value="COMPLETED">Completed</option>
+                 <option value="CANCELLED">Cancelled</option>
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Date Range
-              </button>
            </div>
         </div>
         
@@ -110,7 +136,6 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
                <tbody className="divide-y divide-slate-100">
                  {filteredTrips.map((trip) => {
                    const driverName = trip.driver ? `${trip.driver.firstName} ${trip.driver.lastName}` : "Unassigned";
-                   const type = "Routine"; // Default for now
                    const isCompleted = trip.status === "COMPLETED";
                    const isInProgress = trip.status === "IN_PROGRESS";
                    const isScheduled = trip.status === "SCHEDULED";
@@ -118,13 +143,9 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
                    return (
                    <tr key={trip.id} className="hover:bg-slate-50/50 transition-colors group">
                      <td className="py-4 px-6">
-                        <span className="font-bold text-slate-800 text-sm">{trip.route?.name || "Unknown Route"}</span>
+                        <span className="font-bold text-slate-800 text-sm">{trip.route?.routeName || "Unknown Route"}</span>
                         <div className="flex items-center gap-2 mt-1">
                            <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">{trip.id.slice(0, 8)}</span>
-                           <span className="w-1 h-1 bg-slate-300 rounded-full"></span>
-                           <span className={`text-[10px] font-black uppercase tracking-wider text-indigo-600`}>
-                              {type}
-                           </span>
                         </div>
                      </td>
                      <td className="py-4 px-6">
@@ -159,16 +180,30 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
                        </span>
                      </td>
                      <td className="py-4 px-6 text-right">
-                        <button className="text-slate-400 hover:text-primary-600 hover:bg-primary-50 p-2 rounded-lg transition-colors inline-flex">
-                           <ChevronRight className="w-5 h-5" />
-                        </button>
+                        <div className="flex justify-end items-center gap-2">
+                          <select
+                            aria-label="Trip status"
+                            value={trip.status}
+                            disabled={busyId === trip.id}
+                            onChange={(e) => handleStatus(trip.id, e.target.value)}
+                            className="px-2 py-1 border border-slate-200 rounded-lg text-xs font-bold text-slate-700"
+                          >
+                            <option value="SCHEDULED">Scheduled</option>
+                            <option value="IN_PROGRESS">In progress</option>
+                            <option value="COMPLETED">Completed</option>
+                            <option value="CANCELLED">Cancelled</option>
+                          </select>
+                          {(isScheduled || trip.status === "CANCELLED") && (
+                            <button onClick={() => handleDelete(trip.id)} disabled={busyId === trip.id} className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg">Delete</button>
+                          )}
+                        </div>
                      </td>
                    </tr>
                  )})}
                  {filteredTrips.length === 0 && (
                    <tr>
                      <td colSpan={5} className="py-8 text-center text-slate-500">
-                       No trips found.
+                       {initialTrips.length === 0 ? "No trips yet. Click \"Schedule Trip\" to add one." : "No trips match your filters."}
                      </td>
                    </tr>
                  )}
@@ -188,17 +223,22 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
               </button>
             </div>
             <form onSubmit={handleCreate} className="p-5 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Route</label>
                 <select 
                   className="w-full p-2 border border-slate-200 rounded-xl"
                   value={formData.routeId}
-                  onChange={(e) => setFormData({...formData, routeId: e.target.value})}
+                  onChange={(e) => {
+                    const r = routes.find(x => x.id === e.target.value);
+                    const v = r ? vehicles.find(x => x.registrationNumber === r.vehiclePlate) : null;
+                    setFormData({ ...formData, routeId: e.target.value, vehicleId: v?.id || formData.vehicleId, driverId: r?.driverId || v?.driverId || formData.driverId });
+                  }}
                   required
                 >
-                  <option value="">Select Route</option>
+                  <option value="">{routes.length ? "Select Route" : "No routes - create one first"}</option>
                   {routes.map(r => (
-                    <option key={r.id} value={r.id}>{r.name}</option>
+                    <option key={r.id} value={r.id}>{r.routeName}</option>
                   ))}
                 </select>
               </div>
@@ -210,7 +250,7 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
                   onChange={(e) => setFormData({...formData, vehicleId: e.target.value})}
                   required
                 >
-                  <option value="">Select Vehicle</option>
+                  <option value="">{vehicles.length ? "Select Vehicle" : "No active vehicles"}</option>
                   {vehicles.map(v => (
                     <option key={v.id} value={v.id}>{v.registrationNumber}</option>
                   ))}
@@ -241,7 +281,7 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Time Range</label>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Time / Notes</label>
                   <input 
                     type="text"
                     placeholder="e.g. 06:30 AM - 07:45 AM"
@@ -253,7 +293,7 @@ export default function TripsClient({ initialTrips, routes, vehicles, drivers }:
               </div>
               <div className="pt-4 flex justify-end gap-2">
                 <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl font-bold text-sm">Cancel</button>
-                <button type="submit" className="px-4 py-2 bg-primary-900 text-white rounded-xl font-bold text-sm">Schedule</button>
+                <button type="submit" disabled={saving} className="px-4 py-2 bg-primary-900 text-white rounded-xl font-bold text-sm disabled:opacity-50">{saving ? "Saving..." : "Schedule"}</button>
               </div>
             </form>
           </div>

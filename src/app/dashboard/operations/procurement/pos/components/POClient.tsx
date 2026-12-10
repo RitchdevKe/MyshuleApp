@@ -8,14 +8,13 @@ import {
   Mail,
   Truck,
   CheckCircle2,
-  Download,
-  Printer,
   Plus,
   X,
   Edit,
   Trash2,
 } from "lucide-react";
 import { createPurchaseOrder, updatePurchaseOrder, deletePurchaseOrder } from "../actions";
+import { fmtKES } from "../../../inventory/_lib/format";
 
 type PO = any; // We can type this better, but for now `any` to avoid TS issues during drafting
 type Request = any;
@@ -47,6 +46,10 @@ export default function POClient({
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const editingPO = editingId ? purchaseOrders.find((p) => p.id === editingId) : null;
+  const requestOptions = editingPO?.request && !requests.some((r) => r.id === editingPO.requestId) ? [editingPO.request, ...requests] : requests;
 
   const totalPOsCount = purchaseOrders.length;
   const totalValue = purchaseOrders.reduce((acc, po) => acc + (po.totalAmount || 0), 0);
@@ -54,7 +57,7 @@ export default function POClient({
   const filteredPOs = purchaseOrders.filter((po) => {
     const matchesSearch =
       po.poNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      po.supplier.name.toLowerCase().includes(searchTerm.toLowerCase());
+      (po.supplier?.name || "").toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus =
       statusFilter === "All Statuses" || po.status === statusFilter;
     return matchesSearch && matchesStatus;
@@ -76,7 +79,7 @@ export default function POClient({
     } else {
       setEditingId(null);
       setFormData({
-        poNumber: `PO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        poNumber: `PO-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`,
         requestId: "",
         supplierId: "",
         totalAmount: 0,
@@ -84,6 +87,7 @@ export default function POClient({
         expectedDate: "",
       });
     }
+    setError("");
     setIsModalOpen(true);
   };
 
@@ -95,42 +99,23 @@ export default function POClient({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setError("");
     try {
       if (editingId) {
-        await updatePurchaseOrder(editingId, formData);
-        setPurchaseOrders((prev) =>
-          prev.map((p) =>
-            p.id === editingId
-              ? {
-                  ...p,
-                  ...formData,
-                  supplier: suppliers.find((s) => s.id === formData.supplierId),
-                  request: requests.find((r) => r.id === formData.requestId),
-                  deliveryDate: formData.expectedDate,
-                }
-              : p
-          )
-        );
+        const res = await updatePurchaseOrder(editingId, formData);
+        if (!res.ok) { setError(res.error); return; }
+        setPurchaseOrders((prev) => prev.map((p) => (p.id === editingId ? res.data : p)));
+        setNotice(`PO ${formData.poNumber} updated.`);
       } else {
-        await createPurchaseOrder(formData);
-        // Quick optimistic update for direct display without reload
-        const tempId = Math.random().toString();
-        setPurchaseOrders((prev) => [
-          {
-            id: tempId,
-            ...formData,
-            createdAt: new Date().toISOString(),
-            supplier: suppliers.find((s) => s.id === formData.supplierId),
-            request: requests.find((r) => r.id === formData.requestId),
-            deliveryDate: formData.expectedDate,
-          },
-          ...prev,
-        ]);
+        const res = await createPurchaseOrder(formData);
+        if (!res.ok) { setError(res.error); return; }
+        setPurchaseOrders((prev) => [res.data, ...prev]);
+        setNotice(`PO ${formData.poNumber} created.`);
       }
       handleCloseModal();
     } catch (error) {
       console.error(error);
-      alert("An error occurred");
+      setError("Could not save the purchase order. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -139,15 +124,19 @@ export default function POClient({
   const handleDelete = async (id: string) => {
     if (!confirm("Are you sure you want to delete this PO?")) return;
     try {
-      await deletePurchaseOrder(id);
+      const res = await deletePurchaseOrder(id);
+      if (!res.ok) { alert(res.error); return; }
       setPurchaseOrders((prev) => prev.filter((p) => p.id !== id));
+      setNotice("Purchase order deleted.");
     } catch (error) {
       console.error(error);
+      alert("Could not delete the purchase order.");
     }
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
@@ -174,7 +163,7 @@ export default function POClient({
             </div>
             <div className="text-center px-4">
               <p className="text-2xl font-black text-indigo-600">
-                ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {fmtKES(totalValue)}
               </p>
               <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider">
                 Total Value
@@ -212,6 +201,7 @@ export default function POClient({
               <option value="SENT">Sent</option>
               <option value="PARTIALLY_FULFILLED">Partially Fulfilled</option>
               <option value="COMPLETED">Completed</option>
+              <option value="CANCELLED">Cancelled</option>
             </select>
           </div>
         </div>
@@ -244,7 +234,7 @@ export default function POClient({
               {filteredPOs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500">
-                    No purchase orders found.
+                    {purchaseOrders.length ? "No purchase orders match your filters." : "No purchase orders yet. Approve a request, then click Create PO."}
                   </td>
                 </tr>
               ) : (
@@ -276,7 +266,7 @@ export default function POClient({
                     </td>
                     <td className="py-4 px-6 text-right">
                       <span className="font-black text-slate-800 text-sm">
-                        ${po.totalAmount?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {fmtKES(po.totalAmount)}
                       </span>
                     </td>
                     <td className="py-4 px-6">
@@ -327,18 +317,6 @@ export default function POClient({
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                        <button
-                          className="p-2 text-slate-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
-                          title="Download PDF"
-                        >
-                          <Download className="w-4 h-4" />
-                        </button>
-                        <button
-                          className="p-2 text-slate-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
-                          title="Print PO"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -365,6 +343,8 @@ export default function POClient({
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
+              {!editingId && requests.length === 0 && <p className="text-sm font-bold text-amber-700 bg-amber-50 rounded-xl px-3 py-2">No approved purchase requests yet. Approve a request under Approvals first.</p>}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <label className="text-sm font-bold text-slate-700">
@@ -395,6 +375,8 @@ export default function POClient({
                     <option value="SENT">Sent</option>
                     <option value="PARTIALLY_FULFILLED">Partially Fulfilled</option>
                     <option value="COMPLETED">Completed</option>
+                    <option value="CANCELLED">Cancelled</option>
+                    {formData.status === "ISSUED" && <option value="ISSUED">Issued</option>}
                   </select>
                 </div>
               </div>
@@ -406,13 +388,19 @@ export default function POClient({
                 <select
                   required
                   value={formData.requestId}
-                  onChange={(e) =>
-                    setFormData({ ...formData, requestId: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const r = requestOptions.find((x) => x.id === e.target.value);
+                    setFormData({
+                      ...formData,
+                      requestId: e.target.value,
+                      totalAmount: !editingId && r ? r.amount : formData.totalAmount,
+                      supplierId: !editingId && r?.supplierId ? r.supplierId : formData.supplierId,
+                    });
+                  }}
                   className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="">Select a Request...</option>
-                  {requests.map((r) => (
+                  {requestOptions.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.requestNumber} - {r.description}
                     </option>

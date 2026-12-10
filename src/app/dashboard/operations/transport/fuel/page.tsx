@@ -1,17 +1,8 @@
 import React from "react";
 import FuelClient from "./FuelClient";
-import { getFuelRecords, getFuelStats, getVehicles } from "./actions";
+import { getFuelRecords, getVehicles } from "./actions";
 
 export default async function FuelPage() {
-  const records = await getFuelRecords();
-  const stats = await getFuelStats();
-  const vehicles = await getVehicles();
-
-  return (
-    <FuelClient
-      records={records}
-      stats={stats}
-      vehicles={vehicles}
-    />
-  );
+  const [records, vehicles] = await Promise.all([getFuelRecords(), getVehicles()]);
+  return <FuelClient records={records} vehicles={vehicles} />;
 }

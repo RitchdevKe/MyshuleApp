@@ -1,6 +1,7 @@
 import React from "react";
 import { Package, AlertCircle, CheckCircle2, TrendingUp } from "lucide-react";
 import { getInventoryItems } from "./actions";
+import { fmtKES } from "../_lib/format";
 import ItemsClient from "./components/ItemsClient";
 
 export default async function ItemsPage() {
@@ -32,7 +33,7 @@ export default async function ItemsPage() {
           <div>
             <p className="text-sm font-medium text-slate-500">Total Value</p>
             <p className="text-2xl font-black text-slate-800">
-              {new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(totalValue)}
+              {fmtKES(totalValue)}
             </p>
           </div>
         </div>

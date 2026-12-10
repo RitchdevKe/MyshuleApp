@@ -1,25 +1,10 @@
 import React from "react";
-import { getBoardingStudents, getAttendance, getAttendanceStats } from "./actions";
+import { getBoardingStudents, getAttendance } from "./actions";
 import AttendanceClient from "./AttendanceClient";
 
 export default async function AttendancePage() {
-  const today = new Date();
-  
-  const [studentsRes, attendanceRes, statsRes] = await Promise.all([
-    getBoardingStudents(),
-    getAttendance(today),
-    getAttendanceStats(today)
-  ]);
-
-  const students = studentsRes.data || [];
-  const attendance = attendanceRes.data || [];
-  const stats = statsRes.data || { totalBoarders: 0, present: 0, absent: 0, onLeave: 0, unrecorded: 0 };
-
-  return (
-    <AttendanceClient 
-       students={students} 
-       initialAttendance={attendance} 
-       stats={stats} 
-    />
-  );
+  const [studentsRes, attendanceRes] = await Promise.all([getBoardingStudents(), getAttendance(new Date())]);
+  const students = studentsRes.success ? studentsRes.data : [];
+  const attendance = attendanceRes.success ? attendanceRes.data : [];
+  return <AttendanceClient students={students} initialAttendance={attendance} />;
 }

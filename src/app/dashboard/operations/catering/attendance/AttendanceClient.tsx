@@ -29,6 +29,8 @@ export default function AttendanceClient({ initialAttendances, initialStudents }
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<Attendance | null>(null);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => { setAttendances(initialAttendances); }, [initialAttendances]);
 
@@ -37,34 +39,35 @@ export default function AttendanceClient({ initialAttendances, initialStudents }
   const openCreate = () => {
     setEditing(null);
     setForm({ studentId: "", mealType: mealFilter, date: new Date().toISOString().slice(0, 10), status: "PRESENT", scanned: false });
-    setShowModal(true);
+    setFormError(""); setShowModal(true);
   };
 
   const openEdit = (a: Attendance) => {
     setEditing(a);
     setForm({ studentId: a.studentId, mealType: a.mealType, date: a.date.slice(0, 10), status: a.status, scanned: a.scanned });
-    setShowModal(true);
+    setFormError(""); setShowModal(true);
   };
 
   const handleSave = async () => {
     setLoading(true);
     try {
       if (editing) {
-        await updateMealAttendance(editing.id, form);
+        { const res = await updateMealAttendance(editing.id, form); if (!res.success) { setFormError(res.error); return; } }
         setAttendances(prev => prev.map(a => a.id === editing.id ? { ...a, ...form } : a));
       } else {
-        if (!form.studentId) return;
-        await createMealAttendance(form);
+        if (!form.studentId) { setFormError("Choose a student."); return; }
+        { const res = await createMealAttendance(form); if (!res.success) { setFormError(res.error); return; } }
         const student = initialStudents.find(s => s.id === form.studentId);
         setAttendances(prev => [{ id: `temp-${Date.now()}`, studentId: form.studentId, studentName: student?.name || "", grade: student?.grade || "", mealType: form.mealType, date: form.date, status: form.status, scanned: form.scanned }, ...prev]);
       }
       setShowModal(false);
+      setNotice(editing ? "Saved changes." : "Added.");
     } finally { setLoading(false); }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this record?")) return;
-    await deleteMealAttendance(id);
+    { const r = await deleteMealAttendance(id); if (!r.success) { alert(r.error); return; } setNotice("Deleted."); }
     setAttendances(prev => prev.filter(a => a.id !== id));
   };
 
@@ -77,6 +80,7 @@ export default function AttendanceClient({ initialAttendances, initialStudents }
   return (
     <>
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
             <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl hidden md:block"><Users className="w-6 h-6" /></div>
@@ -86,9 +90,7 @@ export default function AttendanceClient({ initialAttendances, initialStudents }
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button className="flex items-center gap-2 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-              <QrCode className="w-4 h-4" /> Scan IDs
-            </button>
+            
             <button onClick={openCreate} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
               <Plus className="w-4 h-4" /> Add Record
             </button>
@@ -123,7 +125,7 @@ export default function AttendanceClient({ initialAttendances, initialStudents }
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.length === 0 && (
-                  <tr><td colSpan={5} className="py-12 text-center text-slate-400 text-sm">No attendance records found.</td></tr>
+                  <tr><td colSpan={5} className="py-12 text-center text-slate-400 text-sm">{attendances.length === 0 ? "No meal attendance recorded for today yet." : "No records match your filters."}</td></tr>
                 )}
                 {filtered.map(record => (
                   <tr key={record.id} className="hover:bg-slate-50/50 transition-colors group">
@@ -164,11 +166,12 @@ export default function AttendanceClient({ initialAttendances, initialStudents }
               <button onClick={() => setShowModal(false)} className="p-1 hover:bg-slate-100 rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-5 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               {!editing && (
                 <div>
                   <label className="text-sm font-bold text-slate-700 mb-1 block">Student *</label>
                   <select value={form.studentId} onChange={e => setForm(p => ({ ...p, studentId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">
-                    <option value="">Select student...</option>
+                    <option value="">{initialStudents.length ? "Select student..." : "No active students"}</option>
                     {initialStudents.map(s => <option key={s.id} value={s.id}>{s.name} ({s.admissionNumber})</option>)}
                   </select>
                 </div>

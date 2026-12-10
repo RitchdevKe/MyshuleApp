@@ -1,34 +1,17 @@
 import React from "react";
 import prisma from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireTenantId } from "@/lib/tenant";
+import { userNames } from "@/lib/ownership";
 import RequestsClient from "./RequestsClient";
 
 export default async function PurchaseRequestsPage() {
-  const session = await getSession();
-  if (!session) {
-    return <div>Unauthorized</div>;
-  }
-
-  const requestsData = await prisma.purchaseRequest.findMany({
-    where: { tenantId: session.tenantId },
+  const tenantId = await requireTenantId();
+  const rows = await prisma.purchaseRequest.findMany({
+    where: { tenantId },
     orderBy: { createdAt: "desc" },
+    select: { id: true, requestNumber: true, department: true, description: true, amount: true, status: true, requestedBy: true, createdAt: true },
   });
-
-  const total = requestsData.length;
-  const pending = requestsData.filter(r => r.status === "PENDING").length;
-  const approvedValue = requestsData.filter(r => r.status === "APPROVED").reduce((acc, curr) => acc + curr.amount, 0);
-
-  const summary = {
-    total,
-    pending,
-    approvedValue
-  };
-
-  const serializedRequests = requestsData.map(r => ({
-    ...r,
-    createdAt: r.createdAt.toISOString(),
-    updatedAt: r.updatedAt.toISOString(),
-  }));
-
-  return <RequestsClient requests={serializedRequests as any} summary={summary} />;
+  // Older rows stored the requester's user id; show the name instead.
+  const names = await userNames(tenantId, rows.map((r) => r.requestedBy));
+  return <RequestsClient requests={rows.map((r) => ({ ...r, requestedBy: names.get(r.requestedBy) ?? r.requestedBy, createdAt: r.createdAt.toISOString() }))} />;
 }

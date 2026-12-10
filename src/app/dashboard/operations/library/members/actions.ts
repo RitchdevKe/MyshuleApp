@@ -1,90 +1,91 @@
 'use server';
 
 import prisma from '@/lib/prisma';
-import { revalidatePath } from 'next/cache';
 import { requireTenantId } from "@/lib/tenant";
+import { getActor, stampCreate, stampUpdate, audit } from "@/lib/ownership";
+import { text, errMsg, ON_LOAN } from "../_lib/server";
+
+type Res = { success: true } | { success: false; error: string };
 
 export async function getLibraryMembers() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  try {
-    const members = await prisma.libraryMember.findMany({
-      where: { tenantId: DEFAULT_TENANT_ID },
-      include: {
-        student: {
-          include: {
-            enrollments: {
-              include: { class: true },
-              orderBy: { id: 'desc' },
-              take: 1
-            }
-          }
+  const tenantId = await requireTenantId();
+  return prisma.libraryMember.findMany({
+    where: { tenantId },
+    include: {
+      student: {
+        select: {
+          firstName: true, lastName: true, admissionNumber: true, status: true,
+          enrollments: { select: { class: { select: { name: true } } }, orderBy: { academicYear: { startDate: 'desc' } }, take: 1 },
         },
-        circulations: true
       },
-      orderBy: { createdAt: 'desc' }
-    });
-    return members;
-  } catch (error) {
-    console.error('Failed to get library members:', error);
-    throw new Error('Failed to fetch library members');
-  }
+      circulations: { where: { status: { in: ON_LOAN } }, select: { status: true, dueDate: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
 }
 
 export async function getStudentsForLibrary() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
+  // Active students of this school who are not members yet.
+  return prisma.student.findMany({
+    where: { tenantId, status: 'ACTIVE', libraryMember: null },
+    select: { id: true, firstName: true, lastName: true, admissionNumber: true },
+    orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+  });
+}
+
+export async function addLibraryMember(studentId: string, maxBooks = 3): Promise<Res> {
   try {
-    // Get students who don't already have a library membership
-    const students = await prisma.student.findMany({
-      where: { 
-        tenantId: DEFAULT_TENANT_ID,
-        libraryMember: null
-      },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        admissionNumber: true,
-        enrollments: {
-          include: { class: true },
-          take: 1,
-          orderBy: { id: 'desc' }
-        }
-      },
-      orderBy: { firstName: 'asc' }
+    const actor = await getActor();
+    const student = await prisma.student.findFirst({
+      where: { id: text(studentId, 64), tenantId: actor.tenantId, status: 'ACTIVE' },
+      select: { id: true, firstName: true, lastName: true, libraryMember: { select: { id: true } } },
     });
-    return students;
+    if (!student) return { success: false, error: 'Select an active student.' };
+    if (student.libraryMember) return { success: false, error: `${student.firstName} is already a library member.` };
+    const limit = Math.round(Number(maxBooks));
+    if (!Number.isFinite(limit) || limit < 1 || limit > 20) return { success: false, error: 'Book limit must be between 1 and 20.' };
+    const row = await prisma.libraryMember.create({
+      data: { tenantId: actor.tenantId, ...stampCreate(actor), studentId: student.id, status: 'ACTIVE', maxBooks: limit },
+    });
+    await audit(actor, 'CREATE', 'LibraryMember', row.id, { student: `${student.firstName} ${student.lastName}`, maxBooks: limit });
+    return { success: true };
   } catch (error) {
-    console.error('Failed to get students:', error);
-    throw new Error('Failed to fetch students');
+    return { success: false, error: errMsg(error, 'Could not add the member.') };
   }
 }
 
-export async function addLibraryMember(studentId: string) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+export async function setLibraryMemberStatus(memberId: string, status: 'ACTIVE' | 'SUSPENDED'): Promise<Res> {
   try {
-    await prisma.libraryMember.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        studentId,
-        status: 'ACTIVE',
-        maxBooks: 3,
-      }
+    if (status !== 'ACTIVE' && status !== 'SUSPENDED') return { success: false, error: 'Unknown status.' };
+    const actor = await getActor();
+    const res = await prisma.libraryMember.updateMany({
+      where: { id: String(memberId), tenantId: actor.tenantId },
+      data: { status, ...stampUpdate(actor) },
     });
-    revalidatePath('/dashboard/operations/library/members');
+    if (!res.count) return { success: false, error: 'Member not found.' };
+    await audit(actor, 'UPDATE', 'LibraryMember', String(memberId), { status });
+    return { success: true };
   } catch (error) {
-    console.error('Failed to add library member:', error);
-    throw new Error('Failed to add library member');
+    return { success: false, error: errMsg(error) };
   }
 }
 
-export async function removeLibraryMember(memberId: string) {
+export async function removeLibraryMember(memberId: string): Promise<Res> {
   try {
-    await prisma.libraryMember.delete({
-      where: { id: memberId }
-    });
-    revalidatePath('/dashboard/operations/library/members');
+    const actor = await getActor();
+    const member = await prisma.libraryMember.findFirst({ where: { id: String(memberId), tenantId: actor.tenantId }, select: { id: true, studentId: true } });
+    if (!member) return { success: false, error: 'Member not found.' };
+    const [active, history] = await Promise.all([
+      prisma.libraryCirculation.count({ where: { tenantId: actor.tenantId, memberId: member.id, status: { in: ON_LOAN } } }),
+      prisma.libraryCirculation.count({ where: { tenantId: actor.tenantId, memberId: member.id } }),
+    ]);
+    if (active) return { success: false, error: `This member still has ${active} book(s) on loan. Return them first.` };
+    if (history) return { success: false, error: 'This member has loan history and cannot be removed. Suspend the membership instead.' };
+    await prisma.libraryMember.deleteMany({ where: { id: member.id, tenantId: actor.tenantId } });
+    await audit(actor, 'DELETE', 'LibraryMember', member.id, { studentId: member.studentId });
+    return { success: true };
   } catch (error) {
-    console.error('Failed to remove library member:', error);
-    throw new Error('Failed to remove library member');
+    return { success: false, error: errMsg(error, 'Could not remove the member.') };
   }
 }

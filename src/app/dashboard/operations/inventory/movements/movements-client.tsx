@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowRightLeft, Search, Filter, ArrowUpRight, ArrowDownRight, ArrowRight, Download } from "lucide-react";
+import { ArrowRightLeft, Search, ArrowUpRight, ArrowDownRight, ArrowRight, Download, Plus, X } from "lucide-react";
+import { createStockMovement } from "./actions";
 import { format } from "date-fns";
 
 type Movement = {
@@ -14,9 +15,45 @@ type Movement = {
   item: { name: string };
   sourceStore: { name: string } | null;
   destinationStore: { name: string } | null;
+  addedBy?: string | null;
 };
+type Opt = { id: string; name: string; unit?: string };
 
-export default function MovementsClient({ movements }: { movements: Movement[] }) {
+export default function MovementsClient({ movements: initial, items, stores }: { movements: Movement[]; items: Opt[]; stores: Opt[] }) {
+  const [movements, setMovements] = useState<Movement[]>(initial);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [form, setForm] = useState({ movementType: "TRANSFER" as "IN" | "OUT" | "TRANSFER", itemId: "", quantity: 1, sourceStoreId: "", destinationStoreId: "", reference: "", notes: "" });
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      const res = await createStockMovement(form);
+      if (!res.ok) { setError(res.error); return; }
+      setMovements((prev) => [res.data as Movement, ...prev]);
+      setNotice(res.message || "Recorded.");
+      setOpen(false);
+    } catch {
+      setError("Could not record the movement. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const exportCsv = () => {
+    const rows = [["Date", "Type", "Item", "Quantity", "From", "To", "Reference", "Notes", "Added by"]].concat(
+      filteredMovements.map((m) => [format(new Date(m.date), "yyyy-MM-dd HH:mm"), m.movementType, m.item.name, String(m.quantity), m.sourceStore?.name || "", m.destinationStore?.name || "", m.reference || "", m.notes || "", m.addedBy || ""]),
+    );
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = "stock-movements.csv";
+    a.click();
+  };
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("All");
 
@@ -32,6 +69,8 @@ export default function MovementsClient({ movements }: { movements: Movement[] }
   });
 
   return (
+    <>
+    {notice && <div className="mb-4 px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
     <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
       <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
          <div className="flex items-center gap-4">
@@ -43,10 +82,16 @@ export default function MovementsClient({ movements }: { movements: Movement[] }
                <p className="text-sm font-medium text-slate-500">Immutable log of all inventory transactions and transfers.</p>
             </div>
          </div>
-         <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-            <Download className="w-4 h-4" />
-            Export Ledger
-         </button>
+         <div className="flex gap-2">
+           <button onClick={exportCsv} className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
+              <Download className="w-4 h-4" />
+              Export CSV
+           </button>
+           <button onClick={() => { setError(""); setOpen(true); }} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm">
+              <Plus className="w-4 h-4" />
+              Record Movement
+           </button>
+         </div>
       </div>
 
       <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4">
@@ -71,10 +116,6 @@ export default function MovementsClient({ movements }: { movements: Movement[] }
                <option value="OUT">Stock Out</option>
                <option value="TRANSFER">Transfer</option>
             </select>
-            <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-               <Filter className="w-4 h-4" />
-               Date Range
-            </button>
          </div>
       </div>
       
@@ -93,7 +134,7 @@ export default function MovementsClient({ movements }: { movements: Movement[] }
             {filteredMovements.length === 0 ? (
               <tr>
                 <td colSpan={5} className="py-8 text-center text-sm font-medium text-slate-500">
-                  No movements found.
+                  {movements.length ? "No movements match your filters." : "No stock movements yet. Receipts (GRN), issues and transfers appear here."}
                 </td>
               </tr>
             ) : (
@@ -136,7 +177,9 @@ export default function MovementsClient({ movements }: { movements: Movement[] }
                      </div>
                   </td>
                   <td className="py-4 px-6">
-                     <span className="text-xs font-bold text-primary-600 hover:underline cursor-pointer">{txn.reference || "-"}</span>
+                     <span className="text-xs font-bold text-primary-600">{txn.reference || "-"}</span>
+                     {txn.notes && <p className="text-[10px] text-slate-500 mt-0.5 max-w-[220px] truncate" title={txn.notes}>{txn.notes}</p>}
+                     {txn.addedBy && <p className="text-[10px] text-slate-400 mt-0.5">By {txn.addedBy}</p>}
                   </td>
                   <td className="py-4 px-6 text-right">
                      <p className="font-bold text-slate-700 text-sm">
@@ -150,5 +193,61 @@ export default function MovementsClient({ movements }: { movements: Movement[] }
         </table>
       </div>
     </div>
+    {open && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+        <form onSubmit={save} className="bg-white rounded-3xl w-full max-w-lg shadow-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-black text-slate-800">Record Stock Movement</h3>
+            <button type="button" onClick={() => setOpen(false)}><X className="w-5 h-5 text-slate-400" /></button>
+          </div>
+          {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs font-bold text-slate-500 uppercase col-span-2">Type
+              <select value={form.movementType} onChange={(e) => setForm({ ...form, movementType: e.target.value as any })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                <option value="TRANSFER">Transfer between stores</option>
+                <option value="IN">Stock adjustment IN (found / opening balance)</option>
+                <option value="OUT">Stock adjustment OUT (damaged / lost)</option>
+              </select>
+            </label>
+            <label className="text-xs font-bold text-slate-500 uppercase">Item
+              <select required value={form.itemId} onChange={(e) => setForm({ ...form, itemId: e.target.value })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                <option value="">Select...</option>
+                {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>)}
+              </select>
+            </label>
+            <label className="text-xs font-bold text-slate-500 uppercase">Quantity
+              <input required type="number" min={1} step={1} value={form.quantity} onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+            </label>
+            {form.movementType !== "IN" && (
+              <label className="text-xs font-bold text-slate-500 uppercase">From store
+                <select required value={form.sourceStoreId} onChange={(e) => setForm({ ...form, sourceStoreId: e.target.value })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                  <option value="">Select...</option>
+                  {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
+            )}
+            {form.movementType !== "OUT" && (
+              <label className="text-xs font-bold text-slate-500 uppercase">To store
+                <select required value={form.destinationStoreId} onChange={(e) => setForm({ ...form, destinationStoreId: e.target.value })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                  <option value="">Select...</option>
+                  {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="text-xs font-bold text-slate-500 uppercase">Reference
+              <input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+            </label>
+            <label className="text-xs font-bold text-slate-500 uppercase col-span-2">Reason / notes {form.movementType !== "TRANSFER" && "(required)"}
+              <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+            </label>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 text-sm font-bold text-slate-600">Cancel</button>
+            <button type="submit" disabled={saving} className="px-4 py-2 bg-primary-900 text-white rounded-xl text-sm font-bold disabled:opacity-50">{saving ? "Saving..." : "Save Movement"}</button>
+          </div>
+        </form>
+      </div>
+    )}
+    </>
   );
 }

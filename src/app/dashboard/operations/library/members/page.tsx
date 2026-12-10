@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
-import { Users, Search, Filter, UserPlus, ShieldCheck, AlertCircle, BookOpen, CreditCard, Trash2, X, Loader2 } from "lucide-react";
-import { getLibraryMembers, getStudentsForLibrary, addLibraryMember, removeLibraryMember } from "./actions";
+import { Users, Search, UserPlus, ShieldCheck, AlertCircle, BookOpen, Trash2, X, Loader2 } from "lucide-react";
+import { getLibraryMembers, getStudentsForLibrary, addLibraryMember, removeLibraryMember, setLibraryMemberStatus } from "./actions";
 
 type Member = {
   id: string;
   status: string;
+  maxBooks: number;
   student: {
     firstName: string;
     lastName: string;
@@ -38,6 +39,11 @@ export default function MembersPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [maxBooks, setMaxBooks] = useState(3);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -62,15 +68,16 @@ export default function MembersPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStudent) return;
+    if (!selectedStudent) { setFormError("Select a student."); return; }
+    setFormError("");
     setIsSubmitting(true);
     try {
-      await addLibraryMember(selectedStudent);
+      const res = await addLibraryMember(selectedStudent, maxBooks);
+      if (!res.success) { setFormError(res.error); return; }
       setIsModalOpen(false);
       setSelectedStudent("");
+      flash("Member registered.");
       await fetchData();
-    } catch (error) {
-      console.error(error);
     } finally {
       setIsSubmitting(false);
     }
@@ -78,12 +85,21 @@ export default function MembersPage() {
 
   const handleRemove = async (id: string) => {
     if (!confirm("Are you sure you want to remove this member?")) return;
-    try {
-      await removeLibraryMember(id);
-      await fetchData();
-    } catch (error) {
-      console.error(error);
-    }
+    setBusyId(id);
+    const res = await removeLibraryMember(id);
+    setBusyId(null);
+    if (!res.success) { alert(res.error); return; }
+    flash("Member removed.");
+    await fetchData();
+  };
+
+  const handleToggle = async (m: Member) => {
+    setBusyId(m.id);
+    const res = await setLibraryMemberStatus(m.id, m.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE");
+    setBusyId(null);
+    if (!res.success) { alert(res.error); return; }
+    flash(m.status === "ACTIVE" ? "Membership suspended." : "Membership reactivated.");
+    await fetchData();
   };
 
   const filteredMembers = members.filter((member) => {
@@ -100,6 +116,7 @@ export default function MembersPage() {
 
   return (
     <div className="space-y-6">
+      {notice && <div role="status" className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>}
       {/* Top Cards for Real Aggregated Data */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white/80 backdrop-blur-xl rounded-3xl p-6 border border-slate-200/80 shadow-sm flex items-center gap-4">
@@ -143,7 +160,7 @@ export default function MembersPage() {
               </div>
            </div>
            <button 
-             onClick={() => setIsModalOpen(true)}
+             onClick={() => { setFormError(""); setIsModalOpen(true); }}
              className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20"
            >
               <UserPlus className="w-4 h-4" />
@@ -162,12 +179,7 @@ export default function MembersPage() {
                 className="w-full md:w-80 pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" 
               />
            </div>
-           <div className="flex gap-2">
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
-           </div>
+
         </div>
         
         <div className="p-0">
@@ -193,14 +205,14 @@ export default function MembersPage() {
                  ) : filteredMembers.length === 0 ? (
                    <tr>
                      <td colSpan={5} className="py-8 text-center text-slate-500">
-                       No members found.
+                       {members.length === 0 ? "No library members yet. Click \"Register Member\" to add a student." : "No members match your search."}
                      </td>
                    </tr>
                  ) : (
                     filteredMembers.map((member) => {
                      const student = member.student;
                      const name = `${student.firstName} ${student.lastName}`;
-                     const borrowed = member.circulations.filter((c) => c.status === 'ISSUED').length;
+                     const borrowed = member.circulations.length;
                      const overdue = member.circulations.filter((c) => c.status === 'OVERDUE' || (c.status === 'ISSUED' && new Date(c.dueDate) < new Date())).length;
                      const group = student.enrollments?.[0]?.class?.name || "Unassigned";
 
@@ -241,19 +253,16 @@ export default function MembersPage() {
                                 {member.status !== 'ACTIVE' && <AlertCircle className="w-3.5 h-3.5" />}
                                 {member.status === 'ACTIVE' ? 'Active' : 'Suspended'}
                               </span>
-                              {overdue > 0 && (
-                                 <span className="text-[10px] font-bold text-rose-600 ml-1 flex items-center gap-1 mt-1">
-                                    <CreditCard className="w-3 h-3" /> Fines: Pending
-                                 </span>
-                              )}
+                              <span className="text-[10px] font-bold text-slate-400 ml-1 mt-1">Limit {member.maxBooks} books</span>
                            </div>
                          </td>
                          <td className="py-4 px-6 text-right">
-                            <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                               <button className="text-sm font-bold text-primary-600 hover:text-primary-800 hover:bg-primary-50 px-3 py-1.5 rounded-lg transition-colors border border-primary-100 flex items-center gap-1">
-                                  <BookOpen className="w-3.5 h-3.5" /> View Loans
+                            <div className="flex justify-end gap-2">
+                               <button disabled={busyId === member.id} onClick={() => handleToggle(member)} className="text-sm font-bold text-primary-600 hover:text-primary-800 hover:bg-primary-50 px-3 py-1.5 rounded-lg transition-colors border border-primary-100 flex items-center gap-1 disabled:opacity-50">
+                                  <ShieldCheck className="w-3.5 h-3.5" /> {member.status === "ACTIVE" ? "Suspend" : "Activate"}
                                </button>
                                <button 
+                                 disabled={busyId === member.id}
                                  onClick={() => handleRemove(member.id)}
                                  className="text-sm font-bold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors border border-rose-100 flex items-center gap-1"
                                >
@@ -302,9 +311,14 @@ export default function MembersPage() {
                   ))}
                 </select>
                 {students.length === 0 && (
-                  <p className="text-xs text-rose-500 mt-2">All students are already library members.</p>
+                  <p className="text-xs text-rose-500 mt-2">All active students are already library members.</p>
                 )}
               </div>
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-2">Book limit</label>
+                <input type="number" min={1} max={20} value={maxBooks} onChange={(e) => setMaxBooks(parseInt(e.target.value) || 1)} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
+              </div>
+              {formError && <p role="alert" className="text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">{formError}</p>}
               <div className="pt-4 flex justify-end gap-3">
                 <button
                   type="button"
@@ -319,7 +333,7 @@ export default function MembersPage() {
                   className="px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white text-sm font-bold rounded-xl transition-all shadow-sm shadow-primary-900/20 disabled:opacity-50 flex items-center gap-2"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Register Member
+                  {isSubmitting ? "Saving..." : "Register Member"}
                 </button>
               </div>
             </form>

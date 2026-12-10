@@ -1,17 +1,15 @@
 import React from "react";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 import { NavTabs } from "./NavTabs";
 
 export default async function HostelLayout({ children }: { children: React.ReactNode }) {
-  // We should fetch these for the user's tenant if this was fully multi-tenant, but assuming single tenant for now or default tenant.
-  const rooms = await prisma.hostelRoom.findMany();
-  const totalBeds = rooms.reduce((acc, room) => acc + room.capacity, 0);
-  
-  const occupiedBeds = await prisma.hostelAllocation.count({
-    where: {
-      status: "ACTIVE"
-    }
-  });
+  const tenantId = await requireTenantId();
+  const [beds, occupiedBeds] = await Promise.all([
+    prisma.hostelRoom.aggregate({ where: { tenantId }, _sum: { capacity: true } }),
+    prisma.hostelAllocation.count({ where: { tenantId, status: "ACTIVE" } }),
+  ]);
+  const totalBeds = beds._sum.capacity ?? 0;
 
   return (
     <div className="space-y-6 pb-8">

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { ShieldAlert, Search, Plus, Calendar, MessageSquare, AlertCircle, CheckCircle2, X, Trash2, Edit } from "lucide-react";
 import { createWelfareSession, updateWelfareSession, deleteWelfareSession } from "./actions";
+import { SESSION_TYPES } from "@/app/dashboard/student-life/discipline-welfare/constants";
 
 interface Session {
   id: string;
@@ -14,6 +15,13 @@ interface Session {
   category: string;
   notes: string | null;
   status: string;
+  addedBy?: string | null;
+}
+
+function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 interface Student {
@@ -33,41 +41,46 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
 
   useEffect(() => { setSessions(initialSessions); }, [initialSessions]);
 
-  const [form, setForm] = useState({ studentId: "", sessionDate: "", counselor: "", category: "ACADEMIC", notes: "", status: "OPEN" });
+  const [form, setForm] = useState({ studentId: "", sessionDate: "", counselor: "", category: "Academic", notes: "", status: "OPEN" });
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ studentId: "", sessionDate: new Date().toISOString().slice(0, 16), counselor: "", category: "ACADEMIC", notes: "", status: "OPEN" });
+    setError("");
+    setForm({ studentId: "", sessionDate: toLocalInput(new Date().toISOString()), counselor: "", category: "Academic", notes: "", status: "OPEN" });
     setShowModal(true);
   };
 
   const openEdit = (s: Session) => {
     setEditing(s);
-    setForm({ studentId: s.studentId, sessionDate: s.sessionDate.slice(0, 16), counselor: s.counselor, category: s.category, notes: s.notes || "", status: s.status });
+    setError("");
+    setForm({ studentId: s.studentId, sessionDate: toLocalInput(s.sessionDate), counselor: s.counselor, category: s.category, notes: s.notes || "", status: s.status });
     setShowModal(true);
   };
 
   const handleSave = async () => {
-    if (!form.counselor || !form.category) return;
+    if (!editing && !form.studentId) { setError("Select a student."); return; }
+    if (!form.counselor.trim() || !form.category) { setError("Counselor and session type are required."); return; }
+    setError("");
     setLoading(true);
     try {
-      if (editing) {
-        await updateWelfareSession(editing.id, form);
-        setSessions(prev => prev.map(s => s.id === editing.id ? { ...s, ...form, notes: form.notes || null, studentName: s.studentName, grade: s.grade } : s));
-      } else {
-        if (!form.studentId) return;
-        await createWelfareSession(form);
-        const student = initialStudents.find(s => s.id === form.studentId);
-        setSessions(prev => [{ id: `temp-${Date.now()}`, studentId: form.studentId, studentName: student?.name || "", grade: student?.grade || "", sessionDate: form.sessionDate, counselor: form.counselor, category: form.category, notes: form.notes || null, status: form.status }, ...prev]);
-      }
+      const payload = { ...form, sessionDate: form.sessionDate ? new Date(form.sessionDate).toISOString() : "" };
+      const res = editing ? await updateWelfareSession(editing.id, payload) : await createWelfareSession(payload);
+      if (!res.ok) { setError(res.error); return; }
+      setSessions(prev => editing ? prev.map(s => s.id === res.data.id ? res.data : s) : [res.data, ...prev]);
+      flash(editing ? "Session updated." : "Session recorded.");
       setShowModal(false);
     } finally { setLoading(false); }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this session?")) return;
-    await deleteWelfareSession(id);
+    const res = await deleteWelfareSession(id);
+    if (!res.ok) { alert(res.error); return; }
     setSessions(prev => prev.filter(s => s.id !== id));
+    flash("Session deleted.");
   };
 
   const filtered = sessions.filter(s => {
@@ -79,6 +92,7 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
   const statusBadge = (status: string) => {
     const map: Record<string, string> = {
       OPEN: "bg-indigo-50 text-indigo-600",
+      IN_PROGRESS: "bg-sky-50 text-sky-600",
       RESOLVED: "bg-emerald-50 text-emerald-600",
       REFERRED: "bg-amber-50 text-amber-600",
     };
@@ -96,6 +110,7 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
 
   return (
     <>
+      {notice && <div role="status" className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
@@ -118,6 +133,7 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
             <option value="All">All Statuses</option>
             <option value="OPEN">Open</option>
+            <option value="IN_PROGRESS">In progress</option>
             <option value="RESOLVED">Resolved</option>
             <option value="REFERRED">Referred</option>
           </select>
@@ -137,7 +153,7 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.length === 0 && (
-                  <tr><td colSpan={5} className="py-12 text-center text-slate-400 text-sm">No welfare sessions found.</td></tr>
+                  <tr><td colSpan={5} className="py-12 text-center text-slate-400 text-sm">{sessions.length === 0 ? "No welfare sessions recorded yet." : "No sessions match your search."}</td></tr>
                 )}
                 {filtered.map(session => (
                   <tr key={session.id} className="hover:bg-slate-50/50 transition-colors group">
@@ -201,9 +217,8 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
                 <div>
                   <label className="text-sm font-bold text-slate-700 mb-1 block">Category *</label>
                   <select value={form.category} onChange={e => setForm(p => ({ ...p, category: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">
-                    <option value="ACADEMIC">Academic</option>
-                    <option value="BEHAVIORAL">Behavioral</option>
-                    <option value="PERSONAL">Personal</option>
+                    {!(SESSION_TYPES as readonly string[]).includes(form.category) && <option value={form.category}>{form.category}</option>}
+                    {SESSION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
                   </select>
                 </div>
               </div>
@@ -216,6 +231,7 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
                   <label className="text-sm font-bold text-slate-700 mb-1 block">Status</label>
                   <select value={form.status} onChange={e => setForm(p => ({ ...p, status: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">
                     <option value="OPEN">Open</option>
+                    <option value="IN_PROGRESS">In progress</option>
                     <option value="RESOLVED">Resolved</option>
                     <option value="REFERRED">Referred</option>
                   </select>
@@ -226,6 +242,7 @@ export default function WelfareClient({ initialSessions, initialStudents }: { in
                 <textarea value={form.notes} onChange={e => setForm(p => ({ ...p, notes: e.target.value }))} rows={3} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="Session notes..." />
               </div>
             </div>
+            {error && <p role="alert" className="mx-5 mb-1 text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">{error}</p>}
             <div className="p-5 border-t border-slate-200 flex justify-end gap-3">
               <button onClick={() => setShowModal(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
               <button onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl disabled:opacity-50">{loading ? "Saving..." : "Save"}</button>

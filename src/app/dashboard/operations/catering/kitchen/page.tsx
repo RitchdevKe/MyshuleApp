@@ -1,10 +1,10 @@
 import React from "react";
 import { ChefHat, Clock, CheckCircle2, AlertCircle } from "lucide-react";
-import { getKitchenTasks, getKitchenStats } from "./actions";
+import { getKitchenTasks, getKitchenStats, getKitchenStaff } from "./actions";
 import KitchenClient from "./KitchenClient";
 
 export default async function KitchenPage() {
-  const [tasks, stats] = await Promise.all([getKitchenTasks(), getKitchenStats()]);
+  const [tasks, stats, staff] = await Promise.all([getKitchenTasks(), getKitchenStats(), getKitchenStaff()]);
 
   return (
     <div className="space-y-6">
@@ -26,7 +26,7 @@ export default async function KitchenPage() {
           <div><p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Completed</p><h3 className="text-2xl font-black text-slate-800">{stats.completed}</h3></div>
         </div>
       </div>
-      <KitchenClient initialTasks={tasks} />
+      <KitchenClient initialTasks={tasks} staff={staff} />
     </div>
   );
 }

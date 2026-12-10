@@ -1,15 +1,27 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { Truck, Search, Filter, Plus, ShieldCheck, AlertCircle, Wrench, MoreHorizontal, Edit, Trash2 } from "lucide-react";
-import { createVehicle, updateVehicle, deleteVehicle, getDrivers } from "./actions";
+import { createVehicle, updateVehicle, deleteVehicle } from "./actions";
 
-export default function VehiclesClient({ initialVehicles, initialStats }: { initialVehicles: any[], initialStats: any }) {
+export default function VehiclesClient({ initialVehicles, drivers }: { initialVehicles: any[], initialStats: any, drivers: any[] }) {
+  const router = useRouter();
   const [vehicles, setVehicles] = useState(initialVehicles);
-  const [stats, setStats] = useState(initialStats);
+  useEffect(() => { setVehicles(initialVehicles); }, [initialVehicles]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [drivers, setDrivers] = useState<any[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const shown = vehicles.filter(v => {
+    const q = search.toLowerCase();
+    const driver = v.driver ? `${v.driver.firstName} ${v.driver.lastName}` : "";
+    const matches = !q || [v.registrationNumber, v.make, v.model, driver].some((x: string | null) => (x || "").toLowerCase().includes(q));
+    return matches && (statusFilter === "All" || v.status === statusFilter);
+  });
   const [formData, setFormData] = useState({
     registrationNumber: "",
     make: "",
@@ -19,9 +31,6 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
     driverId: ""
   });
 
-  useEffect(() => {
-    getDrivers().then(setDrivers).catch(console.error);
-  }, []);
 
   const openModal = (vehicle?: any) => {
     if (vehicle) {
@@ -45,6 +54,7 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
         driverId: ""
       });
     }
+    setFormError("");
     setIsModalOpen(true);
   };
 
@@ -55,37 +65,30 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      if (editingId) {
-        const updated = await updateVehicle(editingId, formData);
-        setVehicles(vehicles.map(v => v.id === editingId ? { ...v, ...formData } : v));
-      } else {
-        await createVehicle(formData);
-        // Simply reloading the page to get the freshest data and stats since layout needs it too.
-        window.location.reload();
-      }
-      closeModal();
-    } catch (error) {
-      console.error(error);
-      alert("Error saving vehicle");
-    }
+    setFormError("");
+    if (!formData.registrationNumber.trim()) { setFormError("Registration number is required."); return; }
+    if (!Number.isInteger(Number(formData.capacity)) || Number(formData.capacity) < 1) { setFormError("Capacity must be at least 1 seat."); return; }
+    setSaving(true);
+    const res = editingId ? await updateVehicle(editingId, formData) : await createVehicle(formData);
+    setSaving(false);
+    if (!res.success) { setFormError(res.error); return; }
+    setNotice(editingId ? "Vehicle updated." : "Vehicle registered.");
+    closeModal();
+    router.refresh();
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this vehicle?")) {
-      try {
-        await deleteVehicle(id);
-        setVehicles(vehicles.filter(v => v.id !== id));
-        window.location.reload();
-      } catch (error) {
-        console.error(error);
-        alert("Error deleting vehicle");
-      }
-    }
+    if (!confirm("Are you sure you want to delete this vehicle?")) return;
+    const res = await deleteVehicle(id);
+    if (!res.success) { alert(res.error); return; }
+    setVehicles(vehicles.filter(v => v.id !== id));
+    setNotice("Vehicle deleted.");
+    router.refresh();
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
            <div className="flex items-center gap-4">
@@ -106,19 +109,15 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4">
            <div className="flex items-center gap-2 w-full md:w-auto relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input type="text" placeholder="Search by Plate, Type, or Driver..." className="w-full md:w-80 pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
+              <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by Plate, Make, or Driver..." className="w-full md:w-80 pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
            </div>
            <div className="flex gap-2">
-              <select className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
-                 <option>All Types</option>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
+                 <option value="All">All Statuses</option>
                  <option>ACTIVE</option>
                  <option>MAINTENANCE</option>
                  <option>INACTIVE</option>
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 More Filters
-              </button>
            </div>
         </div>
         
@@ -134,13 +133,13 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {vehicles.map((vehicle) => (
+              {shown.map((vehicle) => (
                 <tr key={vehicle.id} className="hover:bg-slate-50/50 transition-colors group">
                   <td className="py-4 px-6">
                     <div>
                        <span className="font-bold text-slate-800 text-sm bg-slate-100 px-2 py-0.5 rounded border border-slate-200/60">{vehicle.registrationNumber}</span>
                        <p className="text-xs font-bold text-slate-600 mt-1.5">{vehicle.make} {vehicle.model}</p>
-                       <p className="text-[10px] font-bold text-slate-400 mt-0.5 uppercase tracking-wider">{vehicle.id}</p>
+                       <p className="text-[10px] font-bold text-slate-400 mt-0.5 uppercase tracking-wider">{vehicle._count?.trips ?? 0} trips · {vehicle._count?.fuelRecords ?? 0} fuel records</p>
                     </div>
                   </td>
                   <td className="py-4 px-6">
@@ -164,7 +163,7 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
                     </span>
                   </td>
                   <td className="py-4 px-6 text-right">
-                     <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                     <div className="flex items-center justify-end gap-2">
                        <button onClick={() => openModal(vehicle)} className="p-2 text-slate-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
                           <Edit className="w-4 h-4" />
                        </button>
@@ -175,10 +174,10 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
                   </td>
                 </tr>
               ))}
-              {vehicles.length === 0 && (
+              {shown.length === 0 && (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">
-                    No vehicles found. Click "Register Vehicle" to add one.
+                    {vehicles.length === 0 ? 'No vehicles found. Click "Register Vehicle" to add one.' : "No vehicles match your search."}
                   </td>
                 </tr>
               )}
@@ -197,6 +196,7 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Registration Number</label>
                 <input required type="text" value={formData.registrationNumber} onChange={(e) => setFormData({...formData, registrationNumber: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900" placeholder="e.g. KBC 123Z" />
@@ -214,7 +214,7 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Capacity (Seats)</label>
-                  <input type="number" value={formData.capacity} onChange={(e) => setFormData({...formData, capacity: parseInt(e.target.value) || 0})} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900" />
+                  <input type="number" min={1} value={formData.capacity} onChange={(e) => setFormData({...formData, capacity: parseInt(e.target.value) || 0})} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-900" />
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Status</label>
@@ -236,7 +236,7 @@ export default function VehiclesClient({ initialVehicles, initialStats }: { init
               </div>
               <div className="pt-4 flex justify-end gap-3">
                 <button type="button" onClick={closeModal} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 rounded-xl transition-colors">Cancel</button>
-                <button type="submit" className="px-5 py-2.5 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl transition-colors">{editingId ? "Save Changes" : "Register Vehicle"}</button>
+                <button type="submit" disabled={saving} className="px-5 py-2.5 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl transition-colors disabled:opacity-50">{saving ? "Saving..." : editingId ? "Save Changes" : "Register Vehicle"}</button>
               </div>
             </form>
           </div>

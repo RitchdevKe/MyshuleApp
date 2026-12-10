@@ -16,6 +16,7 @@ type Room = {
   updatedAt: Date;
   hostel?: { name: string };
   allocations?: any[];
+  _count?: { allocations: number };
 };
 
 type Hostel = {
@@ -26,13 +27,14 @@ type Hostel = {
 export default function ClientRooms({
   initialRooms,
   hostels,
-  tenantId
 }: {
   initialRooms: Room[];
   hostels: Hostel[];
-  tenantId: string;
 }) {
   const [rooms, setRooms] = useState<Room[]>(initialRooms);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   
@@ -64,6 +66,7 @@ export default function ClientRooms({
         status: "AVAILABLE",
       });
     }
+    setFormError("");
     setIsModalOpen(true);
   };
 
@@ -74,23 +77,24 @@ export default function ClientRooms({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
+    if (!formData.hostelId) { setFormError("Choose a hostel (create one on the Hostels tab first)."); return; }
+    if (!formData.roomNumber.trim()) { setFormError("Room number is required."); return; }
+    if (!Number.isInteger(Number(formData.capacity)) || Number(formData.capacity) < 1) { setFormError("Capacity must be a whole number of at least 1."); return; }
+    setSaving(true);
+    const payload = { ...formData, capacity: Number(formData.capacity) };
+    const res = editingId ? await updateRoom(editingId, payload) : await createRoom(payload);
+    setSaving(false);
+    if (!res.success || !res.data) { setFormError(res.success ? "Save failed." : res.error); return; }
+    const saved = res.data as Room;
     if (editingId) {
-      const res = await updateRoom(editingId, formData);
-      if (res.success && res.data) {
-        setRooms(rooms.map(r => r.id === editingId ? { ...res.data, hostel: hostels.find(h => h.id === res.data.hostelId) } as Room : r));
-        handleCloseModal();
-      } else {
-        alert(res.error);
-      }
+      setRooms(rooms.map(r => r.id === editingId ? { ...saved, _count: r._count } : r));
+      setNotice("Room updated.");
     } else {
-      const res = await createRoom({ ...formData, tenantId });
-      if (res.success && res.data) {
-        setRooms([{ ...res.data, hostel: hostels.find(h => h.id === res.data.hostelId) } as Room, ...rooms]);
-        handleCloseModal();
-      } else {
-        alert(res.error);
-      }
+      setRooms([{ ...saved, _count: { allocations: 0 } }, ...rooms]);
+      setNotice("Room created.");
     }
+    handleCloseModal();
   };
 
   const handleDelete = async (id: string) => {
@@ -98,6 +102,7 @@ export default function ClientRooms({
     const res = await deleteRoom(id);
     if (res.success) {
       setRooms(rooms.filter(r => r.id !== id));
+      setNotice("Room deleted.");
     } else {
       alert(res.error);
     }
@@ -105,6 +110,7 @@ export default function ClientRooms({
 
   return (
     <div className="space-y-6">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
            <div className="flex items-center gap-4">
@@ -158,7 +164,7 @@ export default function ClientRooms({
                      <td className="py-4 px-6">
                         <div className="flex flex-col gap-1">
                           <span className="text-xs font-bold text-primary-700 bg-primary-50 px-2.5 py-1 rounded-md border border-primary-100/50 inline-block w-fit">{room.type}</span>
-                          <span className="text-xs font-bold text-slate-500">Capacity: {room.capacity}</span>
+                          <span className="text-xs font-bold text-slate-500">Occupied: {room._count?.allocations ?? 0} / {room.capacity}</span>
                         </div>
                      </td>
                      <td className="py-4 px-6">
@@ -211,6 +217,7 @@ export default function ClientRooms({
             </div>
             
             <form onSubmit={handleSave} className="p-5 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Hostel</label>
                 <select 
@@ -285,9 +292,10 @@ export default function ClientRooms({
                 </button>
                 <button
                   type="submit"
+                  disabled={saving}
                   className="px-4 py-2 text-sm font-bold text-white bg-primary-600 hover:bg-primary-700 rounded-xl transition-colors shadow-sm"
                 >
-                  {editingId ? "Save Changes" : "Add Room"}
+                  {saving ? "Saving..." : editingId ? "Save Changes" : "Add Room"}
                 </button>
               </div>
             </form>

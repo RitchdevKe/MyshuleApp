@@ -23,6 +23,8 @@ export default function MenuClient({ initialItems }: { initialItems: MenuItem[] 
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<MenuItem | null>(null);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => { setItems(initialItems); }, [initialItems]);
 
@@ -31,33 +33,34 @@ export default function MenuClient({ initialItems }: { initialItems: MenuItem[] 
   const openCreate = () => {
     setEditing(null);
     setForm({ dayOfWeek: selectedDay, mealType: "BREAKFAST", name: "", description: "", status: "ACTIVE" });
-    setShowModal(true);
+    setFormError(""); setShowModal(true);
   };
 
   const openEdit = (item: MenuItem) => {
     setEditing(item);
     setForm({ dayOfWeek: item.dayOfWeek, mealType: item.mealType, name: item.name, description: item.description || "", status: item.status });
-    setShowModal(true);
+    setFormError(""); setShowModal(true);
   };
 
   const handleSave = async () => {
-    if (!form.name) return;
+    if (!form.name.trim()) { setFormError("Meal name is required."); return; }
     setLoading(true);
     try {
       if (editing) {
-        await updateMenuItem(editing.id, form);
+        { const res = await updateMenuItem(editing.id, form); if (!res.success) { setFormError(res.error); return; } }
         setItems(prev => prev.map(i => i.id === editing.id ? { ...i, ...form, description: form.description || null } : i));
       } else {
-        await createMenuItem(form);
+        { const res = await createMenuItem(form); if (!res.success) { setFormError(res.error); return; } }
         setItems(prev => [...prev, { id: `temp-${Date.now()}`, ...form, description: form.description || null }]);
       }
       setShowModal(false);
+      setNotice(editing ? "Saved changes." : "Added.");
     } finally { setLoading(false); }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this menu item?")) return;
-    await deleteMenuItem(id);
+    { const r = await deleteMenuItem(id); if (!r.success) { alert(r.error); return; } setNotice("Deleted."); }
     setItems(prev => prev.filter(i => i.id !== id));
   };
 
@@ -66,6 +69,7 @@ export default function MenuClient({ initialItems }: { initialItems: MenuItem[] 
   return (
     <>
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
             <div className="p-3 bg-orange-50 text-orange-600 rounded-2xl hidden md:block"><Utensils className="w-6 h-6" /></div>
@@ -131,6 +135,7 @@ export default function MenuClient({ initialItems }: { initialItems: MenuItem[] 
               <button onClick={() => setShowModal(false)} className="p-1 hover:bg-slate-100 rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-5 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-sm font-bold text-slate-700 mb-1 block">Day *</label>

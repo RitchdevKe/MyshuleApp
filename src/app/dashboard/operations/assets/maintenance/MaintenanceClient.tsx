@@ -1,10 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { Wrench, Search, Filter, Calendar, AlertCircle, Clock, CheckCircle2, ChevronRight, Plus, X, Edit2, Trash2 } from "lucide-react";
+import { Wrench, Search, Calendar, AlertCircle, Clock, CheckCircle2, ChevronRight, Plus, X, Edit2, Trash2 } from "lucide-react";
 import { createMaintenanceRecord, deleteMaintenanceRecord, updateMaintenanceRecord } from "./actions";
 
-export default function MaintenanceClient({ records, assets }: { records: any[], assets: any[] }) {
+export default function MaintenanceClient({ records: initial, assets }: { records: any[], assets: any[] }) {
+  const [records, setRecords] = useState<any[]>(initial);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -39,6 +42,7 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
     setDate("");
     setPerformedBy("");
     setStatus("SCHEDULED");
+    setError("");
     setIsModalOpen(true);
   };
 
@@ -51,18 +55,22 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
     setDate(new Date(record.date).toISOString().split('T')[0]);
     setPerformedBy(record.performedBy || "");
     setStatus(record.status);
+    setError("");
     setIsModalOpen(true);
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this record?")) {
-      await deleteMaintenanceRecord(id);
-    }
+    if (!confirm("Delete this maintenance record?")) return;
+    const res = await deleteMaintenanceRecord(id);
+    if (!res.ok) { alert(res.error); return; }
+    setRecords((prev) => prev.filter((r) => r.id !== id));
+    setNotice(res.message || "Deleted.");
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!assetId || !description || !date) return;
+    setError("");
+    if (!assetId || !description || !date) { setError("Asset, description and date are required."); return; }
     
     try {
       setIsSubmitting(true);
@@ -76,14 +84,15 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
         performedBy,
       };
 
-      if (editingId) {
-        await updateMaintenanceRecord(editingId, data);
-      } else {
-        await createMaintenanceRecord(data);
-      }
+      const res = editingId ? await updateMaintenanceRecord(editingId, data) : await createMaintenanceRecord(data);
+      if (!res.ok) { setError(res.error); return; }
+      const row = res.data as any;
+      setRecords((prev) => (editingId ? prev.map((r) => (r.id === row.id ? row : r)) : [row, ...prev]));
+      setNotice(res.message || "Saved.");
       setIsModalOpen(false);
     } catch (error) {
       console.error(error);
+      setError("Could not save the record. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -91,6 +100,7 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       {/* Top Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200/60 shadow-sm flex items-center gap-4">
@@ -162,16 +172,7 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
            </div>
-           <div className="flex gap-2">
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Calendar className="w-4 h-4" />
-                 This Month
-              </button>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
-           </div>
+
         </div>
         
         <div className="p-0">
@@ -200,7 +201,7 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
                         </div>
                      </td>
                      <td className="py-4 px-6">
-                       <p className="font-bold text-slate-800 text-sm">{schedule.asset.name}</p>
+                       <p className="font-bold text-slate-800 text-sm">{schedule.asset.name} <span className="text-[10px] text-slate-400">{schedule.asset.assetTag}</span></p>
                        <p className="text-xs font-medium text-slate-500 mt-0.5">{schedule.description}</p>
                      </td>
                      <td className="py-4 px-6">
@@ -248,7 +249,7 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
                  )) : (
                    <tr>
                      <td colSpan={5} className="py-8 text-center text-slate-500 text-sm">
-                       No maintenance records found.
+                       {records.length ? "No records match your search." : "No maintenance recorded yet. Click Create Schedule to plan maintenance for an asset."}
                      </td>
                    </tr>
                  )}
@@ -272,6 +273,8 @@ export default function MaintenanceClient({ records, assets }: { records: any[],
             </div>
             
             <form onSubmit={handleSave} className="p-5 space-y-4">
+              {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
+              {assets.length === 0 && <p className="text-sm font-bold text-amber-700 bg-amber-50 rounded-xl px-3 py-2">No assets yet. Register an asset first.</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Asset</label>
                 <select 

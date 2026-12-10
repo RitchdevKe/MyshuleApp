@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { Filter, Phone, Mail, MapPin, Building, Plus, Edit, Trash2, X } from "lucide-react";
+import { Phone, Mail, MapPin, Building, Plus, Edit, Trash2, X } from "lucide-react";
 import { createSupplier, updateSupplier, deleteSupplier } from "../actions";
+import { fmtKES } from "../../../inventory/_lib/format";
 
 type Supplier = {
   id: string;
@@ -15,7 +16,11 @@ type Supplier = {
   purchaseOrders: { totalAmount: number }[];
 };
 
-export default function SupplierClient({ suppliers }: { suppliers: Supplier[] }) {
+export default function SupplierClient({ suppliers: initial }: { suppliers: Supplier[] }) {
+  const [suppliers, setSuppliers] = useState<Supplier[]>(initial);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   
@@ -53,6 +58,7 @@ export default function SupplierClient({ suppliers }: { suppliers: Supplier[] })
         status: "ACTIVE",
       });
     }
+    setError("");
     setIsModalOpen(true);
   };
 
@@ -63,22 +69,40 @@ export default function SupplierClient({ suppliers }: { suppliers: Supplier[] })
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingId) {
-      await updateSupplier(editingId, formData);
-    } else {
-      await createSupplier(formData);
+    setSaving(true);
+    setError("");
+    try {
+      if (editingId) {
+        const res = await updateSupplier(editingId, formData);
+        if (!res.ok) { setError(res.error); return; }
+        setSuppliers((prev) => prev.map((s) => (s.id === editingId ? { ...s, ...formData } : s)));
+        setNotice("Supplier updated.");
+      } else {
+        const res = await createSupplier(formData);
+        if (!res.ok) { setError(res.error); return; }
+        setSuppliers((prev) => [res.data as Supplier, ...prev]);
+        setNotice(`Supplier ${formData.name} added.`);
+      }
+      handleCloseModal();
+    } catch {
+      setError("Could not save the supplier. Please try again.");
+    } finally {
+      setSaving(false);
     }
-    handleCloseModal();
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this supplier?")) {
-      await deleteSupplier(id);
-    }
+    if (!confirm("Delete this supplier? Suppliers with purchase history are marked inactive instead.")) return;
+    const res = await deleteSupplier(id);
+    if (!res.ok) { alert(res.error); return; }
+    if (res.data?.archived) setSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, status: "INACTIVE" } : s)));
+    else setSuppliers((prev) => prev.filter((s) => s.id !== id));
+    setNotice(res.message || "Done.");
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       {/* Top Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="bg-white/80 backdrop-blur-xl rounded-3xl p-6 border border-slate-200/80 shadow-sm flex items-center justify-between">
@@ -108,20 +132,16 @@ export default function SupplierClient({ suppliers }: { suppliers: Supplier[] })
                <Plus className="w-4 h-4" />
                Add Supplier
             </button>
-            <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-               <Filter className="w-4 h-4" />
-               Filter
-            </button>
          </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6">
          {suppliers.length === 0 ? (
            <div className="text-center py-10 bg-white rounded-3xl border border-slate-200 shadow-sm">
-             <p className="text-slate-500 font-medium">No suppliers found.</p>
+             <p className="text-slate-500 font-medium">No suppliers yet. Click Add Supplier to create one.</p>
            </div>
          ) : suppliers.map((supplier) => {
-            const spendYtd = supplier.purchaseOrders.reduce((sum, po) => sum + po.totalAmount, 0);
+            const spendYtd = supplier.purchaseOrders.reduce((sum, po) => sum + (po.totalAmount || 0), 0);
             return (
               <div key={supplier.id} className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col md:flex-row relative group">
                  
@@ -148,7 +168,7 @@ export default function SupplierClient({ suppliers }: { suppliers: Supplier[] })
                     
                     <div className="mt-6 pt-6 border-t border-slate-200/60">
                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Total Spend (Orders)</p>
-                       <p className="text-2xl font-black text-slate-800">${spendYtd.toLocaleString()}</p>
+                       <p className="text-2xl font-black text-slate-800">{fmtKES(spendYtd)}</p>
                     </div>
                  </div>
   
@@ -182,9 +202,9 @@ export default function SupplierClient({ suppliers }: { suppliers: Supplier[] })
                     </div>
                     
                     <div className="mt-6 pt-4 border-t border-slate-100 flex justify-end gap-3">
-                       <button className="px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                          View Purchase History
-                       </button>
+                       <a href="/dashboard/operations/procurement/pos" className="px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
+                          View Purchase Orders ({supplier.purchaseOrders.length})
+                       </a>
                     </div>
                  </div>
   
@@ -204,6 +224,7 @@ export default function SupplierClient({ suppliers }: { suppliers: Supplier[] })
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Company Name *</label>
                 <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-500" />
@@ -235,7 +256,7 @@ export default function SupplierClient({ suppliers }: { suppliers: Supplier[] })
               </div>
               <div className="pt-4 flex justify-end gap-3">
                 <button type="button" onClick={handleCloseModal} className="px-4 py-2 text-slate-600 font-bold hover:bg-slate-50 rounded-xl">Cancel</button>
-                <button type="submit" className="px-6 py-2 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl shadow-sm">{editingId ? 'Save Changes' : 'Create Supplier'}</button>
+                <button type="submit" disabled={saving} className="px-6 py-2 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl shadow-sm disabled:opacity-50">{saving ? 'Saving...' : editingId ? 'Save Changes' : 'Create Supplier'}</button>
               </div>
             </form>
           </div>

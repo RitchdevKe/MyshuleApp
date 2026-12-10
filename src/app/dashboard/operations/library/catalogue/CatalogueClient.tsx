@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { BookOpen, Search, Filter, Plus, Book, CheckCircle2, XCircle, AlertCircle, Loader2, Edit, Trash2 } from "lucide-react";
+import { BookOpen, Search, Plus, Book, CheckCircle2, XCircle, AlertCircle, Loader2, Edit, Trash2 } from "lucide-react";
 import { getBooks, getLibraryStats, deleteBook, createBook, updateBook } from "./actions";
+
+const CATEGORIES = ["Fiction", "Non-fiction", "Reference", "Textbook", "Mathematics", "Sciences", "Languages", "Humanities", "Technology", "Creative Arts", "Religious Education", "Other"];
 
 interface BookData {
   id: string;
@@ -13,9 +15,10 @@ interface BookData {
   isbn?: string | null;
   status: string;
   available: number;
+  onLoan?: number;
 }
 
-export default function CatalogueClient({ initialBooks, initialStats }: { initialBooks: BookData[], initialStats: { totalBooks: number, borrowed: number, available: number, lost: number } | null }) {
+export default function CatalogueClient({ initialBooks, initialStats }: { initialBooks: BookData[], initialStats: { totalBooks: number, borrowed: number, overdue?: number, available: number, lost: number } | null }) {
   const [books, setBooks] = useState(initialBooks);
   const [stats, setStats] = useState(initialStats);
   const [isLoading, setIsLoading] = useState(false);
@@ -25,7 +28,13 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
   // For simplified add form
   const [newTitle, setNewTitle] = useState("");
   const [newAuthor, setNewAuthor] = useState("");
-  const [newCategory, setNewCategory] = useState("Computer Science");
+  const [newCategory, setNewCategory] = useState("Fiction");
+  const [categoryFilter, setCategoryFilter] = useState("All Categories");
+  const [editStatus, setEditStatus] = useState("AVAILABLE");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
   const [newCopies, setNewCopies] = useState(1);
   const [newIsbn, setNewIsbn] = useState("");
 
@@ -49,9 +58,10 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
     if (!confirm("Are you sure you want to delete this book?")) return;
     const res = await deleteBook(id);
     if (res.success) {
+      flash("Book deleted.");
       await refreshData();
     } else {
-      alert("Error deleting book: " + res.error);
+      alert(res.error);
     }
   };
 
@@ -62,30 +72,38 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
     setEditCategory(book.category || "");
     setEditCopies(book.copies);
     setEditIsbn(book.isbn || "");
+    setEditStatus(book.status);
+    setFormError("");
   };
 
   const handleEditSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editBookId) return;
-    
+    if (!editBookId || saving) return;
+    setSaving(true);
+    setFormError("");
     const res = await updateBook(editBookId, {
       title: editTitle,
       author: editAuthor,
       category: editCategory,
       copies: editCopies,
-      isbn: editIsbn
+      isbn: editIsbn,
+      status: editStatus,
     });
-    
+    setSaving(false);
     if (res.success) {
       setEditBookId(null);
+      flash("Book updated.");
       await refreshData();
     } else {
-      alert("Error updating book: " + res.error);
+      setFormError(res.error);
     }
   };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setFormError("");
     const res = await createBook({
       title: newTitle,
       author: newAuthor,
@@ -93,26 +111,29 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
       copies: newCopies,
       isbn: newIsbn
     });
+    setSaving(false);
     if (res.success) {
       setIsAdding(false);
       setNewTitle("");
       setNewAuthor("");
       setNewCopies(1);
       setNewIsbn("");
+      flash("Book added to the catalogue.");
       await refreshData();
     } else {
-      alert("Error adding book: " + res.error);
+      setFormError(res.error);
     }
   };
 
-  const filteredBooks = books.filter(b => 
+  const filteredBooks = books.filter(b => (categoryFilter === "All Categories" || b.category === categoryFilter) && (
     b.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
     b.author.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (b.isbn && b.isbn.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  ));
 
   return (
     <div className="space-y-6">
+      {notice && <div role="status" className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>}
       {/* Top Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm flex items-center justify-between">
@@ -128,6 +149,7 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
           <div>
             <p className="text-sm font-bold text-slate-500">Borrowed</p>
             <h3 className="text-3xl font-black text-amber-600 mt-1">{stats?.borrowed || 0}</h3>
+            <p className="text-xs font-bold text-rose-500 mt-0.5">{stats?.overdue || 0} overdue</p>
           </div>
           <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600">
             <AlertCircle className="w-6 h-6" />
@@ -156,7 +178,7 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
               </div>
            </div>
            <button 
-             onClick={() => setIsAdding(!isAdding)}
+             onClick={() => { setIsAdding(!isAdding); setFormError(""); }}
              className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
               {isAdding ? <XCircle className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
               {isAdding ? "Cancel" : "Add New Book"}
@@ -177,10 +199,7 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
                 <select value={newCategory} onChange={e => setNewCategory(e.target.value)} className="w-full p-2 border rounded-lg text-sm">
-                  <option>Computer Science</option>
-                  <option>Software Eng</option>
-                  <option>Mathematics</option>
-                  <option>Fiction</option>
+                  {CATEGORIES.map(c => <option key={c}>{c}</option>)}
                 </select>
               </div>
               <div>
@@ -191,8 +210,9 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
                 <label className="block text-xs font-bold text-slate-700 mb-1">Copies</label>
                 <input type="number" min="1" required value={newCopies} onChange={e => setNewCopies(parseInt(e.target.value))} className="w-full p-2 border rounded-lg text-sm" />
               </div>
+              {formError && <p role="alert" className="md:col-span-2 text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2">{formError}</p>}
               <div className="md:col-span-2 flex justify-end mt-2">
-                <button type="submit" className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-bold">Save Book</button>
+                <button type="submit" disabled={saving} className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-bold disabled:opacity-50">{saving ? "Saving..." : "Save Book"}</button>
               </div>
             </form>
           </div>
@@ -210,16 +230,10 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
               />
            </div>
            <div className="flex gap-2">
-              <select className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
+              <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer">
                  <option>All Categories</option>
-                 <option>Computer Science</option>
-                 <option>Software Eng</option>
-                 <option>Mathematics</option>
+                 {CATEGORIES.map(c => <option key={c}>{c}</option>)}
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
            </div>
         </div>
         
@@ -296,7 +310,7 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
               ))}
               {filteredBooks.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">No books found.</td>
+                  <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">{books.length === 0 ? "The catalogue is empty. Click \"Add New Book\" to add the first title." : "No books match your search."}</td>
                 </tr>
               )}
             </tbody>
@@ -335,13 +349,22 @@ export default function CatalogueClient({ initialBooks, initialStats }: { initia
                   <label className="block text-xs font-bold text-slate-700 mb-1">Copies</label>
                   <input type="number" min="1" required value={editCopies} onChange={e => setEditCopies(parseInt(e.target.value))} className="w-full p-2 border rounded-lg text-sm" />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Status</label>
+                  <select value={editStatus} onChange={e => setEditStatus(e.target.value)} className="w-full p-2 border rounded-lg text-sm">
+                    <option value="AVAILABLE">Available</option>
+                    <option value="MAINTENANCE">Maintenance / repair</option>
+                    <option value="LOST">Lost</option>
+                  </select>
+                </div>
               </div>
+              {formError && <p role="alert" className="text-sm font-bold text-rose-600 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2">{formError}</p>}
               <div className="flex justify-end gap-3 mt-6">
                 <button type="button" onClick={() => setEditBookId(null)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-bold transition-colors">
                   Cancel
                 </button>
-                <button type="submit" className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm font-bold transition-colors">
-                  Save Changes
+                <button type="submit" disabled={saving} className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm font-bold transition-colors disabled:opacity-50">
+                  {saving ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>

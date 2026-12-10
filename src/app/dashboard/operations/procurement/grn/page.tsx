@@ -1,12 +1,8 @@
 import React from "react";
-import { getGRNs, getPurchaseOrders } from "./actions";
+import { getGRNs, getPurchaseOrders, getReceivingOptions } from "./actions";
 import GrnClient from "./components/GrnClient";
 
 export default async function GoodsReceivedPage() {
-  const [grns, purchaseOrders] = await Promise.all([
-    getGRNs(),
-    getPurchaseOrders(),
-  ]);
-
-  return <GrnClient initialGRNs={grns} purchaseOrders={purchaseOrders} />;
+  const [grns, purchaseOrders, options] = await Promise.all([getGRNs(), getPurchaseOrders(), getReceivingOptions()]);
+  return <GrnClient initialGRNs={grns} purchaseOrders={purchaseOrders} items={options.items} stores={options.stores} />;
 }

@@ -1,26 +1,29 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState } from "react";
 import { CheckCircle2, Search, Filter, Calendar, Clock, AlertCircle, XCircle, Loader2 } from "lucide-react";
 import { markAttendance } from "./actions";
-import { useRouter } from "next/navigation";
 
-export default function AttendanceClient({ students, initialAttendance, stats }: any) {
+export default function AttendanceClient({ students, initialAttendance }: any) {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState("All Statuses");
-  const [isPending, startTransition] = useTransition();
-  const router = useRouter();
+  const [attendance, setAttendance] = useState<any[]>(initialAttendance);
+  const [savingId, setSavingId] = useState("");
+  const [error, setError] = useState("");
+  const isPending = savingId !== "";
 
   const handleMark = async (studentId: string, status: string) => {
-    startTransition(async () => {
-       await markAttendance({ studentId, status });
-       router.refresh();
-    });
+    setSavingId(studentId);
+    setError("");
+    const res = await markAttendance({ studentId, status });
+    setSavingId("");
+    if (!res.success) { setError(res.error); return; }
+    setAttendance(prev => [res.data, ...prev.filter((a: any) => a.studentId !== studentId)]);
   };
 
   // Combine students with attendance
   const records = students.map((student: any) => {
-    const att = initialAttendance.find((a: any) => a.studentId === student.id);
+    const att = attendance.find((a: any) => a.studentId === student.id);
     return {
        id: att ? att.id : student.id,
        studentId: student.id,
@@ -44,8 +47,17 @@ export default function AttendanceClient({ students, initialAttendance, stats }:
      return matchesSearch && matchesStatus;
   });
 
+  const stats = {
+    totalBoarders: records.length,
+    present: records.filter((r: any) => r.status === "PRESENT").length,
+    absent: records.filter((r: any) => r.status === "ABSENT").length,
+    onLeave: records.filter((r: any) => r.status === "LEAVE").length,
+    unrecorded: records.filter((r: any) => r.status === "UNRECORDED").length,
+  };
+
   return (
     <div className="space-y-6">
+      {error && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{error}</div>}
       {/* Top Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
@@ -92,10 +104,7 @@ export default function AttendanceClient({ students, initialAttendance, stats }:
               />
            </div>
            <div className="flex gap-2">
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Calendar className="w-4 h-4" />
-                 Today
-              </button>
+              <span className="flex items-center gap-2 px-4 py-2 text-slate-500 font-bold text-sm"><Calendar className="w-4 h-4" />Today, {new Date().toLocaleDateString()}</span>
               <select 
                 className="px-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm font-bold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-900 cursor-pointer"
                 value={filterStatus}
@@ -107,10 +116,7 @@ export default function AttendanceClient({ students, initialAttendance, stats }:
                  <option>On Leave</option>
                  <option>Unrecorded</option>
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
+              
            </div>
         </div>
         
@@ -187,7 +193,7 @@ export default function AttendanceClient({ students, initialAttendance, stats }:
                  {filteredRecords.length === 0 && (
                    <tr>
                      <td colSpan={5} className="py-8 text-center text-sm font-medium text-slate-500">
-                       No students found matching the criteria.
+                       {records.length === 0 ? "No boarders yet. Allocate students to rooms on the Allocation tab." : "No students found matching the criteria."}
                      </td>
                    </tr>
                  )}

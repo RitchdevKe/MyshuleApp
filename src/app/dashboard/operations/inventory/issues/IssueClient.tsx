@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { History, Search, Filter, CheckCircle2, Clock, XCircle, PackageOpen, Plus, Loader2 } from "lucide-react";
+import { History, Search, CheckCircle2, Clock, XCircle, PackageOpen, Plus, Loader2 } from "lucide-react";
 import { createStockIssue, deleteStockIssue } from "./actions";
 
 type Issue = {
@@ -23,16 +23,34 @@ type Store = { id: string; name: string };
 type Item = { id: string; name: string; unit: string };
 
 export default function IssueClient({ 
-  issues: initialIssues,
+  issues: initial,
   stores,
   items,
-  summary
+  staff,
+  balances: initialBalances,
 }: { 
   issues: Issue[];
   stores: Store[];
   items: Item[];
-  summary: { total: number; pending: number; fulfilled: number; rejected: number };
+  staff: { name: string; department: string }[];
+  balances: { storeId: string; itemId: string; quantity: number }[];
 }) {
+  const [initialIssues, setIssues] = useState<Issue[]>(initial);
+  const [balances, setBalances] = useState(initialBalances);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pick, setPick] = useState({ itemId: "", storeId: stores.length === 1 ? stores[0].id : "", department: "" });
+  const onHand = (itemId: string, storeId: string) => balances.find((b) => b.itemId === itemId && b.storeId === storeId)?.quantity ?? 0;
+  const bump = (itemId: string, storeId: string, delta: number) =>
+    setBalances((prev) => (prev.some((b) => b.itemId === itemId && b.storeId === storeId)
+      ? prev.map((b) => (b.itemId === itemId && b.storeId === storeId ? { ...b, quantity: b.quantity + delta } : b))
+      : [...prev, { itemId, storeId, quantity: delta }]));
+  const summary = {
+    total: initialIssues.length,
+    returned: initialIssues.filter((i) => i.status === "RETURNED").length,
+    fulfilled: initialIssues.filter((i) => i.status === "COMPLETED").length,
+    units: initialIssues.filter((i) => i.status === "COMPLETED").reduce((s, i) => s + i.quantity, 0),
+  };
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -52,9 +70,10 @@ export default function IssueClient({
   const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setError("");
     try {
       const formData = new FormData(e.currentTarget);
-      await createStockIssue({
+      const res = await createStockIssue({
         itemId: formData.get("itemId") as string,
         storeId: formData.get("storeId") as string,
         quantity: Number(formData.get("quantity")),
@@ -62,22 +81,32 @@ export default function IssueClient({
         department: formData.get("department") as string,
         notes: formData.get("notes") as string,
       });
+      if (!res.ok) { setError(res.error); return; }
+      const row = res.data as Issue;
+      setIssues((prev) => [row, ...prev]);
+      bump(row.itemId, row.storeId, -row.quantity);
+      setNotice(res.message || "Stock issued.");
       setIsModalOpen(false);
     } catch (error: any) {
-      alert(error.message || "Failed to create issue");
+      setError("Could not issue the stock. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm("Are you sure you want to delete this issue?")) {
-      await deleteStockIssue(id);
-    }
+    if (!confirm("Reverse this issue and return the stock to the store?")) return;
+    const res = await deleteStockIssue(id);
+    if (!res.ok) { alert(res.error); return; }
+    const row = initialIssues.find((i) => i.id === id);
+    setIssues((prev) => prev.map((i) => (i.id === id ? { ...i, status: "RETURNED" } : i)));
+    if (row) bump(row.itemId, row.storeId, row.quantity);
+    setNotice(res.message || "Issue reversed.");
   };
 
   return (
     <div className="space-y-6">
+      {notice && <div className="px-4 py-3 rounded-2xl bg-emerald-50 text-emerald-700 text-sm font-bold flex justify-between">{notice}<button onClick={() => setNotice("")}>x</button></div>}
       {/* Top Cards for Aggregated Data */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200/60 shadow-sm">
@@ -85,16 +114,16 @@ export default function IssueClient({
           <p className="text-2xl font-black text-slate-800 mt-1">{summary.total}</p>
         </div>
         <div className="bg-white p-5 rounded-2xl border border-slate-200/60 shadow-sm">
-          <p className="text-sm font-bold text-slate-500">Pending</p>
-          <p className="text-2xl font-black text-amber-600 mt-1">{summary.pending}</p>
+          <p className="text-sm font-bold text-slate-500">Units Issued</p>
+          <p className="text-2xl font-black text-amber-600 mt-1">{summary.units}</p>
         </div>
         <div className="bg-white p-5 rounded-2xl border border-slate-200/60 shadow-sm">
           <p className="text-sm font-bold text-slate-500">Fulfilled</p>
           <p className="text-2xl font-black text-emerald-600 mt-1">{summary.fulfilled}</p>
         </div>
         <div className="bg-white p-5 rounded-2xl border border-slate-200/60 shadow-sm">
-          <p className="text-sm font-bold text-slate-500">Rejected</p>
-          <p className="text-2xl font-black text-rose-600 mt-1">{summary.rejected}</p>
+          <p className="text-sm font-bold text-slate-500">Returned</p>
+          <p className="text-2xl font-black text-rose-600 mt-1">{summary.returned}</p>
         </div>
       </div>
 
@@ -110,7 +139,7 @@ export default function IssueClient({
               </div>
            </div>
            <button 
-             onClick={() => setIsModalOpen(true)}
+             onClick={() => { setError(""); setIsModalOpen(true); }}
              className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20"
            >
               <Plus className="w-4 h-4" />
@@ -136,14 +165,9 @@ export default function IssueClient({
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
                  <option value="All">All Statuses</option>
-                 <option value="PENDING">Pending</option>
                  <option value="COMPLETED">Fulfilled</option>
-                 <option value="REJECTED">Rejected</option>
+                 <option value="RETURNED">Returned</option>
               </select>
-              <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-                 <Filter className="w-4 h-4" />
-                 Filter
-              </button>
            </div>
         </div>
         
@@ -180,7 +204,7 @@ export default function IssueClient({
                     <span className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg ${
                       issue.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-600' : 
                       issue.status === 'PARTIAL' ? 'bg-blue-50 text-blue-600' : 
-                      issue.status === 'REJECTED' ? 'bg-rose-50 text-rose-600' : 
+                      issue.status === 'REJECTED' || issue.status === 'RETURNED' ? 'bg-rose-50 text-rose-600' : 
                       'bg-amber-50 text-amber-600'
                     }`}>
                       {issue.status === 'COMPLETED' && <CheckCircle2 className="w-3.5 h-3.5" />}
@@ -191,21 +215,21 @@ export default function IssueClient({
                     </span>
                   </td>
                   <td className="py-4 px-6 text-right">
-                     <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                     {issue.status === "COMPLETED" && <div className="flex justify-end gap-2">
                         <button 
                           onClick={() => handleDelete(issue.id)}
                           className="text-sm font-bold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors"
                         >
-                           Delete
+                           Reverse
                         </button>
-                     </div>
+                     </div>}
                   </td>
                 </tr>
               ))}
               {filteredIssues.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-sm text-slate-500">
-                    No issues found.
+                    {initialIssues.length ? "No issues match your filters." : "No stock issued yet. Click New Issue Request to issue items from a store."}
                   </td>
                 </tr>
               )}
@@ -228,10 +252,11 @@ export default function IssueClient({
             </div>
             
             <form onSubmit={handleCreate} className="p-6 space-y-4">
+              {error && <p className="text-sm font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">{error}</p>}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5 col-span-2">
                   <label className="text-sm font-bold text-slate-700">Item to Issue</label>
-                  <select name="itemId" required className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">
+                  <select name="itemId" required value={pick.itemId} onChange={(e) => setPick({ ...pick, itemId: e.target.value })} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">
                     <option value="">Select Item</option>
                     {items.map(i => <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>)}
                   </select>
@@ -239,7 +264,7 @@ export default function IssueClient({
                 
                 <div className="space-y-1.5">
                   <label className="text-sm font-bold text-slate-700">Source Store</label>
-                  <select name="storeId" required className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">
+                  <select name="storeId" required value={pick.storeId} onChange={(e) => setPick({ ...pick, storeId: e.target.value })} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">
                     <option value="">Select Store</option>
                     {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
@@ -247,17 +272,19 @@ export default function IssueClient({
                 
                 <div className="space-y-1.5">
                   <label className="text-sm font-bold text-slate-700">Quantity</label>
-                  <input type="number" name="quantity" required min="1" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="e.g. 5" />
+                  <input type="number" name="quantity" required min="1" step="1" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="e.g. 5" />
+                  {pick.itemId && pick.storeId && <p className="text-xs font-bold text-slate-500">On hand: {onHand(pick.itemId, pick.storeId)}</p>}
                 </div>
                 
                 <div className="space-y-1.5">
                   <label className="text-sm font-bold text-slate-700">Issued To</label>
-                  <input type="text" name="issuedTo" required className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="e.g. John Doe" />
+                  <input type="text" name="issuedTo" required list="issue-staff" onChange={(e) => { const s = staff.find((x) => x.name === e.target.value); if (s?.department) setPick({ ...pick, department: s.department }); }} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="Staff member, class or office" />
+                  <datalist id="issue-staff">{staff.map((s) => <option key={s.name} value={s.name} />)}</datalist>
                 </div>
                 
                 <div className="space-y-1.5">
                   <label className="text-sm font-bold text-slate-700">Department</label>
-                  <input type="text" name="department" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="e.g. IT" />
+                  <input type="text" name="department" value={pick.department} onChange={(e) => setPick({ ...pick, department: e.target.value })} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="e.g. IT" />
                 </div>
                 
                 <div className="space-y-1.5 col-span-2">

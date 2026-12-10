@@ -15,30 +15,34 @@ export default function FoodInventoryClient({ initialItems }: { initialItems: Fo
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<FoodItem | null>(null);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => { setItems(initialItems); }, [initialItems]);
 
   const [form, setForm] = useState({ itemName: "", category: "DRY_GOODS", quantity: 0, unit: "kg", minLevel: 0, expiryDate: "", status: "IN_STOCK" });
 
-  const openCreate = () => { setEditing(null); setForm({ itemName: "", category: "DRY_GOODS", quantity: 0, unit: "kg", minLevel: 0, expiryDate: "", status: "IN_STOCK" }); setShowModal(true); };
-  const openEdit = (i: FoodItem) => { setEditing(i); setForm({ itemName: i.itemName, category: i.category, quantity: i.quantity, unit: i.unit, minLevel: i.minLevel, expiryDate: i.expiryDate?.slice(0, 10) || "", status: i.status }); setShowModal(true); };
+  const openCreate = () => { setEditing(null); setForm({ itemName: "", category: "DRY_GOODS", quantity: 0, unit: "kg", minLevel: 0, expiryDate: "", status: "IN_STOCK" }); setFormError(""); setShowModal(true); };
+  const openEdit = (i: FoodItem) => { setEditing(i); setForm({ itemName: i.itemName, category: i.category, quantity: i.quantity, unit: i.unit, minLevel: i.minLevel, expiryDate: i.expiryDate?.slice(0, 10) || "", status: i.status }); setFormError(""); setShowModal(true); };
 
   const handleSave = async () => {
-    if (!form.itemName) return;
+    if (!form.itemName.trim()) { setFormError("Item name is required."); return; }
+    if (Number(form.quantity) < 0 || Number(form.minLevel) < 0) { setFormError("Quantity and minimum level must be 0 or more."); return; }
     setLoading(true);
     try {
       if (editing) {
-        await updateFoodItem(editing.id, { ...form, quantity: Number(form.quantity), minLevel: Number(form.minLevel) });
+        { const res = await updateFoodItem(editing.id, { ...form, quantity: Number(form.quantity), minLevel: Number(form.minLevel) }); if (!res.success) { setFormError(res.error); return; } }
         setItems(prev => prev.map(i => i.id === editing.id ? { ...i, ...form, quantity: Number(form.quantity), minLevel: Number(form.minLevel), expiryDate: form.expiryDate || null } : i));
       } else {
-        await createFoodItem({ ...form, quantity: Number(form.quantity), minLevel: Number(form.minLevel) });
+        { const res = await createFoodItem({ ...form, quantity: Number(form.quantity), minLevel: Number(form.minLevel) }); if (!res.success) { setFormError(res.error); return; } }
         setItems(prev => [...prev, { id: `temp-${Date.now()}`, ...form, quantity: Number(form.quantity), minLevel: Number(form.minLevel), expiryDate: form.expiryDate || null }]);
       }
       setShowModal(false);
+      setNotice(editing ? "Saved changes." : "Added.");
     } finally { setLoading(false); }
   };
 
-  const handleDelete = async (id: string) => { if (!confirm("Delete this item?")) return; await deleteFoodItem(id); setItems(prev => prev.filter(i => i.id !== id)); };
+  const handleDelete = async (id: string) => { if (!confirm("Delete this item?")) return; { const r = await deleteFoodItem(id); if (!r.success) { alert(r.error); return; } setNotice("Deleted."); } setItems(prev => prev.filter(i => i.id !== id)); };
 
   const filtered = items.filter(i => {
     const matchSearch = !search || i.itemName.toLowerCase().includes(search.toLowerCase()) || i.category.toLowerCase().includes(search.toLowerCase());
@@ -51,6 +55,7 @@ export default function FoodInventoryClient({ initialItems }: { initialItems: Fo
   return (
     <>
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+      {notice && <div className="p-3 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-xl border border-emerald-100">{notice}</div>}
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
             <div className="p-3 bg-green-50 text-green-600 rounded-2xl hidden md:block"><Package className="w-6 h-6" /></div>
@@ -110,6 +115,7 @@ export default function FoodInventoryClient({ initialItems }: { initialItems: Fo
               <button onClick={() => setShowModal(false)} className="p-1 hover:bg-slate-100 rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-5 space-y-4">
+              {formError && <div className="p-3 bg-red-50 text-red-600 text-sm font-medium rounded-xl border border-red-100">{formError}</div>}
               <div className="grid grid-cols-2 gap-4">
                 <div><label className="text-sm font-bold text-slate-700 mb-1 block">Item Name *</label><input type="text" value={form.itemName} onChange={e => setForm(p => ({...p, itemName: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" /></div>
                 <div><label className="text-sm font-bold text-slate-700 mb-1 block">Category *</label><select value={form.category} onChange={e => setForm(p => ({...p, category: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900">{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
@@ -121,7 +127,7 @@ export default function FoodInventoryClient({ initialItems }: { initialItems: Fo
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div><label className="text-sm font-bold text-slate-700 mb-1 block">Expiry Date</label><input type="date" value={form.expiryDate} onChange={e => setForm(p => ({...p, expiryDate: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" /></div>
-                <div><label className="text-sm font-bold text-slate-700 mb-1 block">Status</label><select value={form.status} onChange={e => setForm(p => ({...p, status: e.target.value}))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"><option value="IN_STOCK">In Stock</option><option value="LOW_STOCK">Low Stock</option><option value="OUT_OF_STOCK">Out of Stock</option></select></div>
+                <div><label className="text-sm font-bold text-slate-700 mb-1 block">Status</label><p className="px-3 py-2 text-sm text-slate-500">Set automatically: {Number(form.quantity) <= 0 ? "Out of stock" : Number(form.quantity) <= Number(form.minLevel) ? "Low stock" : "In stock"}</p></div>
               </div>
             </div>
             <div className="p-5 border-t border-slate-200 flex justify-end gap-3">

@@ -1,13 +1,16 @@
 import React from "react";
 import { Plus } from "lucide-react";
+import Link from "next/link";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 import TransportTabs from "./TransportTabs";
 
 export default async function TransportLayout({ children }: { children: React.ReactNode }) {
+  const tenantId = await requireTenantId();
   const [totalVehicles, activeVehicles, totalStudents] = await Promise.all([
-    prisma.vehicle.count(),
-    prisma.vehicle.count({ where: { status: "ACTIVE" } }),
-    prisma.transportAssignment.count()
+    prisma.vehicle.count({ where: { tenantId } }),
+    prisma.vehicle.count({ where: { tenantId, status: "ACTIVE" } }),
+    prisma.transportAssignment.count({ where: { route: { tenantId } } })
   ]);
 
   return (
@@ -32,10 +35,10 @@ export default async function TransportLayout({ children }: { children: React.Re
               <div className="text-2xl font-black text-blue-400">{totalStudents}</div>
               <div className="text-[10px] font-bold text-blue-300 uppercase tracking-wider">Students Assigned</div>
             </div>
-            <button className="flex items-center justify-center gap-2 bg-white/10 text-white hover:bg-white/20 border border-white/20 px-5 py-3 rounded-xl font-bold transition-all shadow-sm">
+            <Link href="/dashboard/operations/transport/vehicles" className="flex items-center justify-center gap-2 bg-white/10 text-white hover:bg-white/20 border border-white/20 px-5 py-3 rounded-xl font-bold transition-all shadow-sm">
               <Plus className="w-5 h-5" />
               <span>Add Vehicle</span>
-            </button>
+            </Link>
           </div>
         </div>
 

@@ -4,7 +4,6 @@ import React, { useState, useMemo } from "react";
 import {
   Plus,
   Search,
-  Filter,
   Syringe,
   Settings2,
   ShieldCheck,
@@ -41,6 +40,8 @@ export default function ClinicClient({
   const [statusFilter, setStatusFilter] = useState("All Statuses");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ClinicItem | null>(null);
+  const [notice, setNotice] = useState("");
+  const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(""), 4000); };
 
   // Sync state with props on revalidation
   React.useEffect(() => {
@@ -65,29 +66,25 @@ export default function ClinicClient({
     expiryDate?: string;
     status?: string;
   }) => {
-    try {
-      if (editingItem) {
-        await updateClinicInventoryItem(editingItem.id, data);
-      } else {
-        await createClinicInventoryItem(data);
-      }
-      setIsModalOpen(false);
-      setEditingItem(null);
-    } catch (error) {
-      console.error("Failed to save item", error);
-      alert("Error saving item");
-    }
+    // Errors are thrown to StockModal, which shows them inline.
+    const res = editingItem
+      ? await updateClinicInventoryItem(editingItem.id, data)
+      : await createClinicInventoryItem(data);
+    if (!res.ok) throw new Error(res.error);
+    setItems((prev) =>
+      editingItem ? prev.map((i) => (i.id === res.data.id ? res.data : i)) : [res.data, ...prev]
+    );
+    flash(editingItem ? "Stock item updated." : "Stock item added.");
+    setIsModalOpen(false);
+    setEditingItem(null);
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm("Are you sure you want to delete this item?")) {
-      try {
-        await deleteClinicInventoryItem(id);
-      } catch (error) {
-        console.error("Failed to delete item", error);
-        alert("Error deleting item");
-      }
-    }
+    if (!window.confirm("Are you sure you want to delete this item?")) return;
+    const res = await deleteClinicInventoryItem(id);
+    if (!res.ok) { alert(res.error); return; }
+    setItems((prev) => prev.filter((i) => i.id !== id));
+    flash("Stock item deleted.");
   };
 
   const formatExpiry = (dateStr: string | null) => {
@@ -111,6 +108,9 @@ export default function ClinicClient({
 
   return (
     <>
+      {notice && (
+        <div role="status" className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-bold">{notice}</div>
+      )}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
           <div className="flex items-center gap-4">
@@ -160,10 +160,6 @@ export default function ClinicClient({
               <option value="LOW_STOCK">Low Stock</option>
               <option value="OUT_OF_STOCK">Out of Stock</option>
             </select>
-            <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200/60 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-sm transition-all shadow-sm">
-              <Filter className="w-4 h-4" />
-              Filter
-            </button>
           </div>
         </div>
 

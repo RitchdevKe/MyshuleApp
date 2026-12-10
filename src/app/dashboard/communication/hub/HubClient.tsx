@@ -1,8 +1,16 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { MessageSquare, Search, Plus, Filter, User, Bell, CheckCircle2, MoreVertical, Send, Paperclip, Image as ImageIcon, X } from "lucide-react";
-import { getConversationMessages, sendMessage } from "./actions";
+import { MessageSquare, Search, Plus, User, Send, X, Radio } from "lucide-react";
+import { getConversationMessages, sendMessage, recordBroadcast } from "./actions";
+
+interface BroadcastOptions {
+  classes: { id: string; name: string }[];
+  parents: { id: string; name: string; phone: string }[];
+  templates: { id: string; name: string; channel: string; subject: string | null; body: string }[];
+  triggers: { id: string; event: string; channel: string; isActive: boolean; template: string | null }[];
+  logCount: number;
+}
 
 interface ConversationInfo {
   id: string;
@@ -27,8 +35,35 @@ interface MessageInfo {
   time: string;
 }
 
-export default function HubClient({ initialConversations, users, currentUserId }: { initialConversations: ConversationInfo[], users: UserOption[], currentUserId: string }) {
+export default function HubClient({ initialConversations, users, currentUserId, broadcast }: { initialConversations: ConversationInfo[], users: UserOption[], currentUserId: string, broadcast: BroadcastOptions }) {
   const [conversations, setConversations] = useState(initialConversations);
+  useEffect(() => { setConversations(initialConversations); }, [initialConversations]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [newChatText, setNewChatText] = useState("");
+  const [showBroadcast, setShowBroadcast] = useState(false);
+  const [bc, setBc] = useState({ target: "CLASS_PARENTS" as "PARENT" | "CLASS_PARENTS", parentId: "", classId: "", channel: "SMS" as "SMS" | "EMAIL", subject: "", body: "" });
+  const [bcError, setBcError] = useState<string | null>(null);
+  const [bcSaving, setBcSaving] = useState(false);
+
+  const handleBroadcast = async () => {
+    setBcError(null);
+    if (bc.target === "PARENT" && !bc.parentId) return setBcError("Choose a parent.");
+    if (bc.target === "CLASS_PARENTS" && !bc.classId) return setBcError("Choose a class.");
+    if (!bc.body.trim()) return setBcError("Message cannot be empty.");
+    setBcSaving(true);
+    try {
+      const res = await recordBroadcast(bc);
+      if (!res.ok) return setBcError(res.error);
+      setShowBroadcast(false);
+      setBc(p => ({ ...p, body: "", subject: "" }));
+      setNotice(`Recorded for ${res.recorded} recipient(s). NOT sent: no SMS/email gateway is configured.`);
+    } catch (e) {
+      setBcError(e instanceof Error ? e.message : "Could not record the message.");
+    } finally {
+      setBcSaving(false);
+    }
+  };
   const [activeChat, setActiveChat] = useState<string | null>(initialConversations[0]?.id || null);
   const [messages, setMessages] = useState<MessageInfo[]>([]);
   const [search, setSearch] = useState("");
@@ -52,24 +87,41 @@ export default function HubClient({ initialConversations, users, currentUserId }
   const handleSend = async () => {
     if (!composeText.trim() || !activeChat) return;
     setLoadingMsg(true);
+    setError(null);
     try {
-      await sendMessage({ conversationId: activeChat, content: composeText });
+      const res = await sendMessage({ conversationId: activeChat, content: composeText });
+      if (!res.ok) { setError(res.error); return; }
       setComposeText("");
       const msgs = await getConversationMessages(activeChat);
       setMessages(msgs);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the message.");
     } finally {
       setLoadingMsg(false);
     }
   };
 
   const handleCreateChat = async () => {
-    if (!newChatUser) return;
+    setError(null);
+    if (!newChatUser) { setError("Choose a recipient."); return; }
+    if (!newChatText.trim()) { setError("Type the first message."); return; }
     setLoadingMsg(true);
     try {
-      const convId = await sendMessage({ recipientId: newChatUser, content: "Hello!" });
+      const res = await sendMessage({ recipientId: newChatUser, content: newChatText });
+      if (!res.ok) { setError(res.error); return; }
+      const u = users.find(x => x.id === newChatUser);
+      setConversations(prev => [
+        { id: res.conversationId, sender: u?.name ?? "User", role: u?.role ?? "User", preview: newChatText.trim(), time: new Date().toISOString(), unread: false },
+        ...prev.filter(c => c.id !== res.conversationId),
+      ]);
+      setActiveChat(res.conversationId);
       setShowNewChat(false);
-      window.location.reload(); // Quick refresh to load the new conversation list
+      setNewChatText("");
+      setNewChatUser("");
+      setNotice("Message saved to the in-app inbox.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the message.");
     } finally {
       setLoadingMsg(false);
     }
@@ -81,13 +133,23 @@ export default function HubClient({ initialConversations, users, currentUserId }
 
   return (
     <>
+      {(notice || (error && !showNewChat)) && (
+        <div className={`mb-3 px-4 py-3 rounded-xl text-sm font-semibold flex justify-between ${error && !showNewChat ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>
+          <span>{error && !showNewChat ? error : notice}</span>
+          <button onClick={() => { setError(null); setNotice(null); }}><X className="w-4 h-4" /></button>
+        </div>
+      )}
       <div className="bg-white/80 backdrop-blur-xl rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden flex h-[600px]">
         {/* Sidebar / Message List */}
         <div className="w-full md:w-1/3 border-r border-slate-200/60 flex flex-col bg-slate-50/50">
            <div className="p-5 border-b border-slate-200/60 flex flex-col gap-4">
               <div className="flex items-center justify-between">
                  <h2 className="text-lg font-black text-slate-800">Inbox</h2>
-                 <button onClick={() => setShowNewChat(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
+                 <button onClick={() => { setBcError(null); setShowBroadcast(true); }} title="SMS/Email to parents" className="flex items-center gap-1 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl font-bold text-sm">
+                    <Radio className="w-4 h-4" />
+                    SMS/Email
+                 </button>
+                 <button onClick={() => { setError(null); setShowNewChat(true); }} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
                     <Plus className="w-4 h-4" />
                     New Message
                  </button>
@@ -144,9 +206,6 @@ export default function HubClient({ initialConversations, users, currentUserId }
                           <p className="text-xs font-medium text-slate-500">{activeChatDetails.role}</p>
                        </div>
                     </div>
-                    <button className="p-2 hover:bg-slate-100 rounded-xl text-slate-500 transition-colors">
-                       <MoreVertical className="w-5 h-5" />
-                    </button>
                  </div>
 
                  <div className="flex-1 p-6 overflow-y-auto bg-slate-50/50 flex flex-col gap-4">
@@ -168,8 +227,6 @@ export default function HubClient({ initialConversations, users, currentUserId }
 
                  <div className="p-4 border-t border-slate-200/60 bg-white">
                     <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/60 rounded-2xl p-2 focus-within:ring-2 focus-within:ring-primary-900 focus-within:border-transparent transition-all">
-                       <button className="p-2 text-slate-400 hover:text-slate-600 transition-colors"><Paperclip className="w-5 h-5" /></button>
-                       <button className="p-2 text-slate-400 hover:text-slate-600 transition-colors"><ImageIcon className="w-5 h-5" /></button>
                        <input 
                          type="text" 
                          value={composeText}
@@ -215,10 +272,75 @@ export default function HubClient({ initialConversations, users, currentUserId }
                   ))}
                 </select>
               </div>
+              <div>
+                <label className="text-sm font-bold text-slate-700 mb-1 block">Message *</label>
+                <textarea rows={3} value={newChatText} onChange={e => setNewChatText(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              </div>
+              {error && <p className="text-sm font-semibold text-rose-600">{error}</p>}
             </div>
             <div className="p-5 border-t border-slate-200 flex justify-end gap-3">
               <button onClick={() => setShowNewChat(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
-              <button onClick={handleCreateChat} disabled={loadingMsg || !newChatUser} className="px-4 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl disabled:opacity-50">Start Chat</button>
+              <button onClick={handleCreateChat} disabled={loadingMsg} className="px-4 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl disabled:opacity-50">{loadingMsg ? "Saving..." : "Send"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showBroadcast && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="p-5 border-b border-slate-200 flex justify-between items-center">
+              <h3 className="text-lg font-black text-slate-800">SMS / Email to parents</h3>
+              <button onClick={() => setShowBroadcast(false)} className="p-1 hover:bg-slate-100 rounded-lg"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs font-semibold text-amber-700 bg-amber-50 rounded-xl p-3">No SMS/email gateway is configured. Messages are recorded in the communication log as NOT SENT; nothing is delivered.</p>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-sm font-bold text-slate-700 mb-1 block">Send to *</label>
+                  <select value={bc.target} onChange={e => setBc(p => ({ ...p, target: e.target.value as "PARENT" | "CLASS_PARENTS" }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                    <option value="CLASS_PARENTS">Parents of a class</option>
+                    <option value="PARENT">One parent/guardian</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-sm font-bold text-slate-700 mb-1 block">Channel *</label>
+                  <select value={bc.channel} onChange={e => setBc(p => ({ ...p, channel: e.target.value as "SMS" | "EMAIL" }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                    <option value="SMS">SMS</option>
+                    <option value="EMAIL">Email</option>
+                  </select>
+                </div>
+              </div>
+              {bc.target === "CLASS_PARENTS" ? (
+                <select value={bc.classId} onChange={e => setBc(p => ({ ...p, classId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                  <option value="">Select a class...</option>
+                  {broadcast.classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              ) : (
+                <select value={bc.parentId} onChange={e => setBc(p => ({ ...p, parentId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                  <option value="">Select a parent/guardian...</option>
+                  {broadcast.parents.map(p => <option key={p.id} value={p.id}>{p.name} ({p.phone})</option>)}
+                </select>
+              )}
+              <div>
+                <label className="text-sm font-bold text-slate-700 mb-1 block">Template</label>
+                <select value="" onChange={e => { const t = broadcast.templates.find(x => x.id === e.target.value); if (t) setBc(p => ({ ...p, body: t.body, subject: t.subject ?? p.subject })); }} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                  <option value="">{broadcast.templates.length ? "Use a template..." : "No templates yet (Settings > Communication)"}</option>
+                  {broadcast.templates.map(t => <option key={t.id} value={t.id}>{t.name} ({t.channel})</option>)}
+                </select>
+              </div>
+              {bc.channel === "EMAIL" && (
+                <input placeholder="Subject" value={bc.subject} onChange={e => setBc(p => ({ ...p, subject: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              )}
+              <textarea rows={4} placeholder="Message *" value={bc.body} onChange={e => setBc(p => ({ ...p, body: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              <div className="text-xs text-slate-500">
+                <p className="font-bold mb-1">Automatic triggers ({broadcast.triggers.length}) - managed in Settings &gt; Communication</p>
+                {broadcast.triggers.map(t => <p key={t.id}>{t.event} - {t.channel} - {t.isActive ? "active" : "off"}{t.template ? ` - ${t.template}` : ""}</p>)}
+              </div>
+              {bcError && <p className="text-sm font-semibold text-rose-600">{bcError}</p>}
+            </div>
+            <div className="p-5 border-t border-slate-200 flex justify-end gap-3">
+              <button onClick={() => setShowBroadcast(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
+              <button onClick={handleBroadcast} disabled={bcSaving} className="px-4 py-2 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl disabled:opacity-50">{bcSaving ? "Saving..." : "Record message"}</button>
             </div>
           </div>
         </div>

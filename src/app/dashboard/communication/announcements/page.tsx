@@ -40,7 +40,7 @@ export default async function AnnouncementsPage() {
                <CheckCircle2 className="w-6 h-6" />
             </div>
             <div>
-               <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Other Status</p>
+               <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Scheduled / Expired</p>
                <h3 className="text-2xl font-black text-slate-800">{scheduled}</h3>
             </div>
          </div>

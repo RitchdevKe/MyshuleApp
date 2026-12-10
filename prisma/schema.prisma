@@ -611,27 +611,35 @@ model CommunicationSettings {
 }
 
 model MessageTemplate {
-  id        String                 @id @default(uuid())
-  tenantId  String
-  name      String
-  channel   MessageChannel
-  subject   String?
-  body      String
-  isActive  Boolean                @default(true)
-  updatedAt DateTime               @updatedAt
-  triggers  CommunicationTrigger[]
-  tenant    Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id          String                 @id @default(uuid())
+  tenantId    String
+  name        String
+  channel     MessageChannel
+  subject     String?
+  body        String
+  isActive    Boolean                @default(true)
+  updatedAt   DateTime               @updatedAt
+  triggers    CommunicationTrigger[]
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model CommunicationTrigger {
-  id         String           @id @default(uuid())
-  tenantId   String
-  event      String
-  channel    MessageChannel
-  isActive   Boolean          @default(true)
-  templateId String?
-  template   MessageTemplate? @relation(fields: [templateId], references: [id])
-  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id          String           @id @default(uuid())
+  tenantId    String
+  event       String
+  channel     MessageChannel
+  isActive    Boolean          @default(true)
+  templateId  String?
+  template    MessageTemplate? @relation(fields: [templateId], references: [id])
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 
   @@unique([tenantId, event, channel])
 }
@@ -1025,16 +1033,20 @@ model Announcement {
 }
 
 model Conversation {
-  id               String    @id @default(uuid())
+  id               String      @id @default(uuid())
   tenantId         String
   participantOneId String
   participantTwoId String
-  createdAt        DateTime  @default(now())
-  lastMessageAt    DateTime  @default(now())
-  participantOne   User      @relation("ParticipantOne", fields: [participantOneId], references: [id], onDelete: Cascade)
-  participantTwo   User      @relation("ParticipantTwo", fields: [participantTwoId], references: [id], onDelete: Cascade)
-  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt        DateTime    @default(now())
+  lastMessageAt    DateTime    @default(now())
+  participantOne   User        @relation("ParticipantOne", fields: [participantOneId], references: [id], onDelete: Cascade)
+  participantTwo   User        @relation("ParticipantTwo", fields: [participantTwoId], references: [id], onDelete: Cascade)
+  tenant           Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   messages         Message[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById      String?
+  updatedById      String?
+  department       Department?
 
   @@unique([participantOneId, participantTwoId])
 }
@@ -1063,6 +1075,10 @@ model CommunicationLog {
   sentAt          DateTime             @default(now())
   recipientUser   User?                @relation(fields: [recipientUserId], references: [id])
   tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById     String?
+  updatedById     String?
+  department      Department?
 }
 
 model UserGroup {

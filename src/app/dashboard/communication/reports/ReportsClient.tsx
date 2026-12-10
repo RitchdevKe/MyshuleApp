@@ -1,44 +1,85 @@
 "use client";
 
 import React, { useState } from "react";
-import { BarChart3, FileText, Zap, Search, Plus, Mail, MessageCircle, ArrowRight, AlertTriangle, Edit, Trash2, X } from "lucide-react";
+import { BarChart3, FileText, Zap, Search, Plus, Mail, MessageCircle, AlertTriangle, Edit, Trash2, X, Download } from "lucide-react";
 import { MessageTemplate, CommunicationTrigger } from "@prisma/client";
-import { createMessageTemplate, updateMessageTemplate, deleteMessageTemplate, createCommunicationTrigger, updateCommunicationTrigger, deleteCommunicationTrigger } from "./actions";
+import { createMessageTemplate, updateMessageTemplate, deleteMessageTemplate, createCommunicationTrigger, updateCommunicationTrigger, deleteCommunicationTrigger, getAnalytics } from "./actions";
+import type { CommunicationAnalytics } from "./actions";
 
-// We'll define a slightly augmented Trigger type to match what we return (includes template)
 type Template = MessageTemplate;
 type Trigger = CommunicationTrigger & { template?: MessageTemplate | null };
 
 interface ReportsAutomationClientProps {
   initialTemplates: Template[];
   initialTriggers: Trigger[];
-  analytics: { totalSent: number, totalSMS: number, deliveredSMS: number };
+  analytics: CommunicationAnalytics;
 }
 
-export default function ReportsAutomationClient({ initialTemplates, initialTriggers, analytics }: ReportsAutomationClientProps) {
+export default function ReportsAutomationClient({ initialTemplates, initialTriggers, analytics: initialAnalytics }: ReportsAutomationClientProps) {
   const [activeTab, setActiveTab] = useState("analytics");
   const [searchTerm, setSearchTerm] = useState("");
-  
-  // Modals state
+  const [templates, setTemplates] = useState<Template[]>(initialTemplates);
+  const [triggers, setTriggers] = useState<Trigger[]>(initialTriggers);
+  const [analytics, setAnalytics] = useState<CommunicationAnalytics>(initialAnalytics);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isTriggerModalOpen, setIsTriggerModalOpen] = useState(false);
-  
-  // Form state
   const [editingTemplate, setEditingTemplate] = useState<Template | null>(null);
   const [editingTrigger, setEditingTrigger] = useState<Trigger | null>(null);
-
-  // Template Form
   const [templateForm, setTemplateForm] = useState({ name: "", channel: "EMAIL", subject: "", body: "", isActive: true });
-  // Trigger Form
   const [triggerForm, setTriggerForm] = useState({ event: "", channel: "EMAIL", templateId: "", isActive: true });
-
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const filteredTemplates = initialTemplates.filter(t => t.name.toLowerCase().includes(searchTerm.toLowerCase()));
-  const filteredTriggers = initialTriggers.filter(t => t.event.toLowerCase().includes(searchTerm.toLowerCase()));
+  const initialTemplatesForPicker = templates;
+  const filteredTemplates = templates.filter(t => t.name.toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredTriggers = triggers.filter(t => t.event.toLowerCase().includes(searchTerm.toLowerCase()));
 
-  // Handlers for Templates
+  const flash = (type: "ok" | "err", text: string) => {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 5000);
+  };
+  const fe = (k: string) => (fieldErrors[k] ? <p className="text-xs text-red-600 mt-1">{fieldErrors[k]}</p> : null);
+
+  const applyFilter = async (f: string, t: string) => {
+    if (f && t && f > t) return flash("err", "The 'From' date must be on or before the 'To' date.");
+    setLoadingAnalytics(true);
+    try {
+      setAnalytics(await getAnalytics(f || null, t || null));
+    } catch {
+      flash("err", "Could not load the figures. Please try again.");
+    } finally {
+      setLoadingAnalytics(false);
+    }
+  };
+
+  const exportCsv = () => {
+    const rows: (string | number)[][] = [["Metric", "Value"], ["Period from", analytics.from || "all time"], ["Period to", analytics.to || "today"],
+      ["Communication log entries", analytics.logs.total],
+      ...Object.entries(analytics.logs.byChannel).map(([k, v]) => [`Log entries - ${k}`, v]),
+      ...Object.entries(analytics.logs.byStatus).map(([k, v]) => [`Log status - ${k}`, v]),
+      ["SMS delivered", analytics.smsDelivered], ["SMS total", analytics.smsTotal],
+      ["Conversations", analytics.conversations], ["Messages", analytics.messages], ["Announcements", analytics.announcements],
+      ["Engagement campaigns", analytics.engagement.campaigns], ["Active campaigns", analytics.engagement.activeCampaigns],
+      ["Engagement events", analytics.engagement.events], ["Surveys", analytics.engagement.surveys], ["Survey responses", analytics.engagement.surveyResponses],
+      ["Active templates", templates.filter(t => t.isActive).length], ["Active workflows", triggers.filter(t => t.isActive).length]];
+    const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `communication-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Templates
   const handleOpenTemplateModal = (template?: Template) => {
+    setFieldErrors({}); setFormError("");
     if (template) {
       setEditingTemplate(template);
       setTemplateForm({ name: template.name, channel: template.channel, subject: template.subject || "", body: template.body, isActive: template.isActive });
@@ -51,35 +92,36 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
 
   const handleSaveTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
+    setIsSubmitting(true); setFieldErrors({}); setFormError("");
     try {
-      if (editingTemplate) {
-        await updateMessageTemplate(editingTemplate.id, templateForm as any);
-      } else {
-        await createMessageTemplate(templateForm as any);
-      }
+      const res = editingTemplate ? await updateMessageTemplate(editingTemplate.id, templateForm) : await createMessageTemplate(templateForm);
+      if (!res.ok) { setFieldErrors(res.fieldErrors || {}); setFormError(res.error); return; }
+      setTemplates(prev => editingTemplate ? prev.map(t => t.id === res.data.id ? res.data : t) : [res.data, ...prev]);
+      setTriggers(prev => prev.map(tr => tr.templateId === res.data.id ? { ...tr, template: res.data } : tr));
       setIsTemplateModalOpen(false);
-    } catch (err) {
-      console.error(err);
-      alert("Error saving template");
+      flash("ok", `Template ${editingTemplate ? "updated" : "created"}.`);
+    } catch {
+      setFormError("Could not save the template. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteTemplate = async (id: string) => {
-    if (confirm("Are you sure you want to delete this template?")) {
-      try {
-        await deleteMessageTemplate(id);
-      } catch (err) {
-        console.error(err);
-        alert("Error deleting template");
-      }
+    if (!confirm("Delete this template? This cannot be undone.")) return;
+    try {
+      const res = await deleteMessageTemplate(id);
+      if (!res.ok) return flash("err", res.error);
+      setTemplates(prev => prev.filter(t => t.id !== id));
+      flash("ok", "Template deleted.");
+    } catch {
+      flash("err", "Could not delete the template. Please try again.");
     }
   };
 
-  // Handlers for Triggers
+  // Triggers
   const handleOpenTriggerModal = (trigger?: Trigger) => {
+    setFieldErrors({}); setFormError("");
     if (trigger) {
       setEditingTrigger(trigger);
       setTriggerForm({ event: trigger.event, channel: trigger.channel, templateId: trigger.templateId || "", isActive: trigger.isActive });
@@ -92,39 +134,38 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
 
   const handleSaveTrigger = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
+    setIsSubmitting(true); setFieldErrors({}); setFormError("");
     try {
-      if (editingTrigger) {
-        await updateCommunicationTrigger(editingTrigger.id, triggerForm as any);
-      } else {
-        await createCommunicationTrigger({
-          event: triggerForm.event,
-          channel: triggerForm.channel as any,
-          templateId: triggerForm.templateId || undefined
-        });
-      }
+      const payload = { ...triggerForm, templateId: triggerForm.templateId || null };
+      const res = editingTrigger ? await updateCommunicationTrigger(editingTrigger.id, payload) : await createCommunicationTrigger(payload);
+      if (!res.ok) { setFieldErrors(res.fieldErrors || {}); setFormError(res.error); return; }
+      setTriggers(prev => (editingTrigger ? prev.map(t => t.id === res.data.id ? res.data : t) : [...prev, res.data]).sort((a, b) => a.event.localeCompare(b.event)));
       setIsTriggerModalOpen(false);
-    } catch (err) {
-      console.error(err);
-      alert("Error saving workflow");
+      flash("ok", `Workflow ${editingTrigger ? "updated" : "created"}.`);
+    } catch {
+      setFormError("Could not save the workflow. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteTrigger = async (id: string) => {
-    if (confirm("Are you sure you want to delete this workflow?")) {
-      try {
-        await deleteCommunicationTrigger(id);
-      } catch (err) {
-        console.error(err);
-        alert("Error deleting workflow");
-      }
+    if (!confirm("Delete this workflow? This cannot be undone.")) return;
+    try {
+      const res = await deleteCommunicationTrigger(id);
+      if (!res.ok) return flash("err", res.error);
+      setTriggers(prev => prev.filter(t => t.id !== id));
+      flash("ok", "Workflow deleted.");
+    } catch {
+      flash("err", "Could not delete the workflow. Please try again.");
     }
   };
 
   return (
     <div className="space-y-6">
+      {notice && (
+        <div className={`px-4 py-3 rounded-xl text-sm font-bold ${notice.type === "ok" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{notice.text}</div>
+      )}
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-sm w-fit">
         <button 
@@ -177,26 +218,30 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
         {/* Dynamic Content */}
         <div className="p-6">
            {activeTab === 'analytics' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                 {/* Real Analytics Cards */}
-                 <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl">
-                    <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-2">Total Messages Sent</p>
-                    <h3 className="text-3xl font-black text-slate-800">{analytics.totalSent.toLocaleString()}</h3>
-                    <p className="text-xs font-bold text-emerald-600 mt-2">All time</p>
+              <div className="space-y-6">
+                 <div className="flex flex-wrap items-end gap-3">
+                    <div>
+                       <label className="block text-xs font-bold text-slate-500 mb-1">From</label>
+                       <input type="date" aria-label="From date" value={from} onChange={e => setFrom(e.target.value)} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                    </div>
+                    <div>
+                       <label className="block text-xs font-bold text-slate-500 mb-1">To</label>
+                       <input type="date" aria-label="To date" value={to} onChange={e => setTo(e.target.value)} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                    </div>
+                    <button onClick={() => applyFilter(from, to)} disabled={loadingAnalytics} className="px-4 py-2 bg-primary-900 text-white rounded-xl font-bold text-sm disabled:opacity-50">{loadingAnalytics ? "Loading..." : "Apply"}</button>
+                    {(from || to) && <button onClick={() => { setFrom(""); setTo(""); applyFilter("", ""); }} disabled={loadingAnalytics} className="px-4 py-2 text-slate-600 font-bold text-sm">Clear</button>}
+                    <button onClick={exportCsv} className="ml-auto flex items-center gap-2 px-4 py-2 border border-slate-200 bg-white text-slate-700 rounded-xl font-bold text-sm"><Download className="w-4 h-4" /> Export CSV</button>
                  </div>
-                 <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl">
-                    <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-2">SMS Delivery Rate</p>
-                    <h3 className="text-3xl font-black text-slate-800">
-                      {analytics.totalSMS > 0 ? Math.round((analytics.deliveredSMS / analytics.totalSMS) * 100) : 0}%
-                    </h3>
-                    <p className="text-xs font-bold text-slate-500 mt-2">
-                      {analytics.deliveredSMS} / {analytics.totalSMS} SMS Delivered
-                    </p>
-                 </div>
-                 <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl">
-                    <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-2">Active Templates</p>
-                    <h3 className="text-3xl font-black text-slate-800">{initialTemplates.filter(t => t.isActive).length}</h3>
-                    <p className="text-xs font-bold text-slate-500 mt-2">Ready for use</p>
+                 <p className="text-xs font-bold text-slate-500">{analytics.from || analytics.to ? `Period: ${analytics.from || "start"} to ${analytics.to || "today"}` : "All time"} - counted from this school's records.</p>
+                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <Card title="Communication Log Entries" value={analytics.logs.total} sub={Object.entries(analytics.logs.byChannel).map(([k, v]) => `${k}: ${v}`).join(" / ") || "No messages logged yet"} />
+                    <Card title="SMS Delivery Rate" value={analytics.smsTotal > 0 ? `${Math.round((analytics.smsDelivered / analytics.smsTotal) * 100)}%` : "-"} sub={`${analytics.smsDelivered} / ${analytics.smsTotal} SMS confirmed delivered`} />
+                    <Card title="Failed" value={analytics.logs.byStatus.FAILED ?? 0} sub={Object.entries(analytics.logs.byStatus).map(([k, v]) => `${k}: ${v}`).join(" / ") || "No log entries"} />
+                    <Card title="Announcements" value={analytics.announcements} sub="Published in this period" />
+                    <Card title="Conversations / Messages" value={`${analytics.conversations} / ${analytics.messages}`} sub="Direct messaging" />
+                    <Card title="Engagement" value={`${analytics.engagement.activeCampaigns} active`} sub={`${analytics.engagement.campaigns} campaigns, ${analytics.engagement.events} events, ${analytics.engagement.surveys} surveys (${analytics.engagement.surveyResponses} responses)`} />
+                    <Card title="Active Templates" value={templates.filter(t => t.isActive).length} sub={`${templates.length} template(s) in total`} />
+                    <Card title="Active Workflows" value={triggers.filter(t => t.isActive).length} sub={`${triggers.length} workflow(s) in total`} />
                  </div>
               </div>
            )}
@@ -284,7 +329,8 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
               </button>
             </div>
             <div className="p-6 overflow-y-auto flex-1">
-              <form id="template-form" onSubmit={handleSaveTemplate} className="space-y-4">
+              <form id="template-form" onSubmit={handleSaveTemplate} noValidate className="space-y-4">
+                {formError && <p className="text-sm font-bold text-red-600 bg-red-50 rounded-lg px-3 py-2">{formError}</p>}
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Name</label>
                   <input 
@@ -294,6 +340,7 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
                     className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500" 
                     placeholder="e.g. Welcome Email"
                   />
+                  {fe("name")}
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Channel</label>
@@ -315,6 +362,7 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
                     onChange={e => setTemplateForm({...templateForm, subject: e.target.value})}
                     className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500" 
                   />
+                  {fe("subject")}
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Body</label>
@@ -325,6 +373,7 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
                     onChange={e => setTemplateForm({...templateForm, body: e.target.value})}
                     className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500" 
                   />
+                  {fe("body")}
                 </div>
                 <div className="flex items-center gap-2 mt-2">
                   <input 
@@ -370,7 +419,8 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
               </button>
             </div>
             <div className="p-6 overflow-y-auto flex-1">
-              <form id="trigger-form" onSubmit={handleSaveTrigger} className="space-y-4">
+              <form id="trigger-form" onSubmit={handleSaveTrigger} noValidate className="space-y-4">
+                {formError && <p className="text-sm font-bold text-red-600 bg-red-50 rounded-lg px-3 py-2">{formError}</p>}
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Event Trigger</label>
                   <input 
@@ -380,6 +430,7 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
                     className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500" 
                     placeholder="e.g. On Enrollment"
                   />
+                  {fe("event")}
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Channel</label>
@@ -401,11 +452,12 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
                     className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
                   >
                     <option value="">-- Select Template --</option>
-                    {initialTemplates.filter(t => t.isActive).map(t => (
+                    {initialTemplatesForPicker.filter(t => t.isActive || t.id === triggerForm.templateId).map(t => (
                       <option key={t.id} value={t.id}>{t.name} ({t.channel})</option>
                     ))}
                   </select>
                   <p className="text-xs text-slate-500 mt-1">Optional. Select a template to automatically send on this event.</p>
+                  {fe("templateId")}
                 </div>
                 <div className="flex items-center gap-2 mt-2">
                   <input 
@@ -439,6 +491,16 @@ export default function ReportsAutomationClient({ initialTemplates, initialTrigg
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function Card({ title, value, sub }: { title: string; value: string | number; sub: string }) {
+  return (
+    <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl">
+      <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-2">{title}</p>
+      <h3 className="text-3xl font-black text-slate-800">{typeof value === "number" ? value.toLocaleString() : value}</h3>
+      <p className="text-xs font-bold text-slate-500 mt-2">{sub}</p>
     </div>
   );
 }

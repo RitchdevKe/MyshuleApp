@@ -1,24 +1,18 @@
 import React from "react";
 import { MessageSquare, Bell, CheckCircle2 } from "lucide-react";
-import { getConversations, getUsersForNewMessage } from "./actions";
+import { getConversations, getUsersForNewMessage, getBroadcastOptions, getCurrentUserId } from "./actions";
 import HubClient from "./HubClient";
-import prisma from "@/lib/prisma";
 
 export default async function HubAndMessagesPage() {
-  const [conversations, users] = await Promise.all([
+  const [conversations, users, broadcast, currentUserId] = await Promise.all([
     getConversations(),
     getUsersForNewMessage(),
+    getBroadcastOptions(),
+    getCurrentUserId(),
   ]);
-
-  const tenant = await prisma.tenant.findFirst();
-  const currentUser = tenant ? await prisma.user.findFirst({
-    where: { tenantUsers: { some: { tenantId: tenant.id } } }
-  }) : null;
 
   const unreadCount = conversations.reduce((sum, c) => sum + (c.unread ? 1 : 0), 0);
   const total = conversations.length;
-  // Mock response rate for UI purposes
-  const responseRate = "94%";
 
   return (
     <div className="space-y-6">
@@ -47,8 +41,8 @@ export default async function HubAndMessagesPage() {
                <Bell className="w-6 h-6" />
             </div>
             <div>
-               <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">Response Rate</p>
-               <h3 className="text-2xl font-black text-slate-800">{responseRate}</h3>
+               <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1">SMS/Email Logged</p>
+               <h3 className="text-2xl font-black text-slate-800">{broadcast.logCount}</h3>
             </div>
          </div>
       </div>
@@ -56,7 +50,8 @@ export default async function HubAndMessagesPage() {
       <HubClient 
         initialConversations={conversations} 
         users={users} 
-        currentUserId={currentUser?.id || ""} 
+        currentUserId={currentUserId}
+        broadcast={broadcast}
       />
     </div>
   );

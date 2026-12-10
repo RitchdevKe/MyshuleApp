@@ -16,13 +16,15 @@ export async function getHostels() {
   });
 }
 
-type HostelInput = { name: string; type: string; capacity: number; warden?: string; status: string };
+type HostelInput = { name: string; type: string; capacity: number; warden?: string; status: string; feePerTerm?: number | string | null };
 
 function validate(data: HostelInput): string | null {
   if (!data.name?.trim()) return "Hostel name is required.";
   if (!TYPES.includes(data.type)) return "Choose a valid hostel type.";
   if (!Number.isInteger(Number(data.capacity)) || Number(data.capacity) < 0) return "Capacity must be a whole number of 0 or more.";
   if (data.status && !STATUSES.includes(data.status)) return "Choose a valid status.";
+  const fee = data.feePerTerm === "" || data.feePerTerm == null ? null : Number(data.feePerTerm);
+  if (fee !== null && (!Number.isFinite(fee) || fee < 0)) return "Boarding fee must be 0 or more (leave blank for no fee).";
   return null;
 }
 
@@ -56,6 +58,7 @@ async function createHostelImpl(data: HostelInput) {
       type: data.type,
       capacity: Number(data.capacity),
       warden: data.warden?.trim() || null,
+      feePerTerm: data.feePerTerm === "" || data.feePerTerm == null ? null : Number(data.feePerTerm),
       status: data.status || "ACTIVE",
     },
   });
@@ -78,6 +81,7 @@ async function updateHostelImpl(id: string, data: HostelInput) {
       type: data.type,
       capacity: Number(data.capacity),
       warden: data.warden?.trim() || null,
+      feePerTerm: data.feePerTerm === "" || data.feePerTerm == null ? null : Number(data.feePerTerm),
       status: data.status,
       ...stampUpdate(actor),
     },

@@ -8,7 +8,10 @@ import { previewBillingRun, startBillingRun } from "./actions";
 type Run = { ref: string; date: string; target: string; structure: string; count: number; cancelled: number; amount: number };
 type Term = { id: string; name: string; isActiveTerm: boolean; academicYearId: string; academicYear: { name: string } };
 type FeeStructure = { id: string; name: string; totalAmount: number; academicYearId: string; class: { name: string }; academicYear: { name: string } };
-type Preview = { enrolled: number; alreadyBilled: number; toBill: number; perStudent: number; total: number };
+type Preview = {
+  enrolled: number; alreadyBilled: number; toBill: number; perStudent: number; total: number;
+  boarders?: number; boardingTotal?: number; transportStudents?: number; transportTotal?: number;
+};
 
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -175,7 +178,10 @@ export default function BillingRunsClient({ billingRuns, terms, feeStructures }:
               {preview && (
                 <div className="p-3 bg-slate-50 rounded-lg text-sm text-slate-700 border border-slate-200" data-testid="br-preview">
                   {preview.enrolled} active student(s) enrolled · {preview.alreadyBilled} already billed ·{" "}
-                  <b>{preview.toBill} to bill</b> × KSh {money(preview.perStudent)} = <b>KSh {money(preview.total)}</b>
+                  <b>{preview.toBill} to bill</b> × KSh {money(preview.perStudent)}
+                  {preview.boarders ? <> + boarding for {preview.boarders} (KSh {money(preview.boardingTotal ?? 0)})</> : null}
+                  {preview.transportStudents ? <> + transport for {preview.transportStudents} (KSh {money(preview.transportTotal ?? 0)})</> : null}
+                  {" "}= <b>KSh {money(preview.total)}</b>
                 </div>
               )}
 

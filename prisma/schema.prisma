@@ -2196,15 +2196,16 @@ model DigitalResource {
 }
 
 model Hostel {
-  id        String   @id @default(uuid())
-  tenantId  String
-  name      String
-  type      String // BOYS, GIRLS, MIXED
-  capacity  Int      @default(0)
-  warden    String?
-  status    String   @default("ACTIVE")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(uuid())
+  tenantId   String
+  name       String
+  type       String // BOYS, GIRLS, MIXED
+  capacity   Int      @default(0)
+  warden     String?
+  feePerTerm Float? // boarding fee billed per term by Finance billing runs
+  status     String   @default("ACTIVE")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   rooms       HostelRoom[]

@@ -96,20 +96,60 @@ async function loadRun(tenantId: string, termId: string, feeStructureId: string)
     else if (!notes.includes("[FS:") && !billed.has(inv.studentId)) billed.set(inv.studentId, `already has invoice ${inv.invoiceNumber} for this term`);
   }
   const toBill = enrollments.filter((e) => !billed.has(e.studentId));
-  return { term, fs, enrollments, billed, toBill };
+  const extras = await serviceCharges(tenantId, toBill.map((e) => e.studentId));
+  return { term, fs, enrollments, billed, toBill, extras };
 }
+
+type Line = { description: string; amount: number };
+
+/**
+ * Operations services billed with the term fees: boarding (active hostel bed, priced by Hostel.feePerTerm) and
+ * transport (route assignment, priced by TransportRoute.costPerTerm). Returns the extra invoice lines per student.
+ */
+async function serviceCharges(tenantId: string, studentIds: string[]) {
+  const extras = new Map<string, Line[]>();
+  if (studentIds.length === 0) return extras;
+  const [beds, rides] = await Promise.all([
+    prisma.hostelAllocation.findMany({
+      where: { tenantId, status: "ACTIVE", studentId: { in: studentIds }, hostel: { feePerTerm: { gt: 0 } } },
+      select: { studentId: true, hostel: { select: { name: true, feePerTerm: true } } },
+    }),
+    prisma.transportAssignment.findMany({
+      where: { studentId: { in: studentIds }, route: { tenantId, costPerTerm: { gt: 0 } } },
+      select: { studentId: true, route: { select: { routeName: true, costPerTerm: true } } },
+    }),
+  ]);
+  const add = (id: string, line: Line) => extras.set(id, [...(extras.get(id) ?? []), line]);
+  for (const b of beds) add(b.studentId, { description: `Boarding - ${b.hostel.name}`, amount: b.hostel.feePerTerm ?? 0 });
+  const onRoute = new Set<string>();
+  for (const t of rides) {
+    if (onRoute.has(t.studentId)) continue; // one route per student
+    onRoute.add(t.studentId);
+    add(t.studentId, { description: `Transport - ${t.route.routeName}`, amount: t.route.costPerTerm ?? 0 });
+  }
+  return extras;
+}
+
+const sumLines = (lines?: Line[]) => Math.round((lines ?? []).reduce((s, l) => s + l.amount, 0) * 100) / 100;
 
 export async function previewBillingRun(termId: string, feeStructureId: string) {
   try {
     const tenantId = await requireTenantId();
-    const { fs, enrollments, billed, toBill } = await loadRun(tenantId, termId, feeStructureId);
+    const { fs, enrollments, billed, toBill, extras } = await loadRun(tenantId, termId, feeStructureId);
+    const all = [...extras.values()].flat();
+    const boarding = all.filter((l) => l.description.startsWith("Boarding"));
+    const transport = all.filter((l) => l.description.startsWith("Transport"));
     return {
       success: true,
       enrolled: enrollments.length,
       alreadyBilled: billed.size,
       toBill: toBill.length,
       perStudent: fs.totalAmount,
-      total: toBill.length * fs.totalAmount,
+      boarders: boarding.length,
+      boardingTotal: sumLines(boarding),
+      transportStudents: transport.length,
+      transportTotal: sumLines(transport),
+      total: toBill.length * fs.totalAmount + sumLines(all),
     };
   } catch (error) {
     return { success: false, error: errorMessage(error, "Could not preview the billing run.") };
@@ -120,7 +160,7 @@ export async function startBillingRun(input: { termId: string; feeStructureId: s
   let created = 0;
   try {
     const actor = await getActor();
-    const { term, fs, enrollments, billed, toBill } = await loadRun(actor.tenantId, input.termId, input.feeStructureId);
+    const { term, fs, enrollments, billed, toBill, extras } = await loadRun(actor.tenantId, input.termId, input.feeStructureId);
     if (enrollments.length === 0) throw new BillingError(`No active students are enrolled in ${fs.class.name} for ${term.academicYear.name}.`);
     if (toBill.length === 0) return { success: true, created: 0, skipped: billed.size, message: `Nothing to bill: all ${billed.size} student(s) are already billed for ${term.name}.` };
 
@@ -141,6 +181,8 @@ export async function startBillingRun(input: { termId: string; feeStructureId: s
     const bump = (n: string) => n.replace(/(\d+)$/, (d) => String(parseInt(d, 10) + 1).padStart(d.length, "0"));
     for (const e of toBill) {
       const studentName = `${e.student.firstName} ${e.student.lastName}`;
+      const lines: Line[] = [...fs.items.map((i) => ({ description: i.name, amount: i.amount })), ...(extras.get(e.studentId) ?? [])];
+      const amount = Math.round((fs.totalAmount + sumLines(extras.get(e.studentId))) * 100) / 100;
       for (let attempt = 0; ; attempt++) {
         try {
           const dup = await prisma.invoice.findFirst({
@@ -158,14 +200,14 @@ export async function startBillingRun(input: { termId: string; feeStructureId: s
                 invoiceNumber,
                 issueDate,
                 dueDate,
-                subTotal: fs.totalAmount,
+                subTotal: amount,
                 discount: 0,
-                totalAmount: fs.totalAmount,
+                totalAmount: amount,
                 amountPaid: 0,
-                balanceDue: fs.totalAmount,
+                balanceDue: amount,
                 status: "UNPAID",
                 notes,
-                items: { create: fs.items.map((i) => ({ description: i.name, amount: i.amount })) },
+                items: { create: lines },
               },
             });
             await postInvoice(tx, actor, { ...inv, studentName });
@@ -174,7 +216,7 @@ export async function startBillingRun(input: { termId: string; feeStructureId: s
           invoiceNumber = bump(invoiceNumber);
           if (made) {
             created++;
-            await audit(actor, "CREATE", "Invoice", made.id, { invoiceNumber: made.invoiceNumber, runRef, studentId: e.studentId, totalAmount: fs.totalAmount });
+            await audit(actor, "CREATE", "Invoice", made.id, { invoiceNumber: made.invoiceNumber, runRef, studentId: e.studentId, totalAmount: amount });
           }
           break;
         } catch (err: any) {
@@ -194,7 +236,7 @@ export async function startBillingRun(input: { termId: string; feeStructureId: s
       created,
       skipped: billed.size,
       runRef,
-      message: `${runRef}: created ${created} invoice(s) of KSh ${fs.totalAmount.toLocaleString()}${billed.size ? `, skipped ${billed.size} already billed` : ""}.`,
+      message: `${runRef}: created ${created} invoice(s) of KSh ${fs.totalAmount.toLocaleString()}${extras.size ? ` (${extras.size} with boarding/transport added)` : ""}${billed.size ? `, skipped ${billed.size} already billed` : ""}.`,
     };
   } catch (error) {
     if (created > 0) FEES_PATHS.forEach((x) => revalidatePath(x));

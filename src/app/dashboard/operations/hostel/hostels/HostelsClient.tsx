@@ -20,6 +20,7 @@ export default function HostelsClient({ initialHostels }: { initialHostels: any[
     type: "BOYS",
     capacity: 0,
     warden: "",
+    feePerTerm: "",
     status: "ACTIVE"
   });
 
@@ -51,6 +52,7 @@ export default function HostelsClient({ initialHostels }: { initialHostels: any[
         type: hostel.type,
         capacity: hostel.capacity,
         warden: hostel.warden || "",
+        feePerTerm: hostel.feePerTerm != null ? String(hostel.feePerTerm) : "",
         status: hostel.status
       });
     } else {
@@ -61,6 +63,7 @@ export default function HostelsClient({ initialHostels }: { initialHostels: any[
         type: "BOYS",
         capacity: 0,
         warden: "",
+        feePerTerm: "",
         status: "ACTIVE"
       });
     }
@@ -84,6 +87,7 @@ export default function HostelsClient({ initialHostels }: { initialHostels: any[
       type: formData.type,
       capacity: Number(formData.capacity),
       warden: formData.warden,
+      feePerTerm: formData.feePerTerm,
       status: formData.status
     };
     const res = editMode && selectedHostel
@@ -286,7 +290,7 @@ export default function HostelsClient({ initialHostels }: { initialHostels: any[
                      </div>
                      <div>
                         <p className="text-sm font-bold text-slate-800 leading-tight">{hostel.warden || 'No Warden'}</p>
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">Warden</p>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">Warden · {hostel.feePerTerm != null ? 'KES ' + Number(hostel.feePerTerm).toLocaleString() + ' / term' : 'No boarding fee'}</p>
                      </div>
                   </div>
                </div>
@@ -354,6 +358,16 @@ export default function HostelsClient({ initialHostels }: { initialHostels: any[
                   onChange={(e) => setFormData({...formData, warden: e.target.value})}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Boarding Fee (KES / term)</label>
+                <input
+                  type="number" min="0" step="1" placeholder="Blank = no boarding fee"
+                  value={formData.feePerTerm}
+                  onChange={(e) => setFormData({...formData, feePerTerm: e.target.value})}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">Added to each boarder's invoice by Finance billing runs.</p>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Status</label>

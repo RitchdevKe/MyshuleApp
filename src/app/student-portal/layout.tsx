@@ -1,4 +1,6 @@
 import React from "react";
+import { redirect } from "next/navigation";
+import { getSession } from "@/lib/auth";
 import Link from "next/link";
 import { GraduationCap } from "lucide-react";
 import { getTenantProfile } from "@/app/actions/tenant";
@@ -9,6 +11,8 @@ export default async function StudentPortalLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // Suspended or removed accounts lose access at once; the logout route clears the cookie.
+  if (!(await getSession())) redirect("/api/auth/logout");
   const profile = await getTenantProfile();
 
   return (

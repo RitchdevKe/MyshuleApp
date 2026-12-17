@@ -6,7 +6,9 @@ import { getLoginBranding } from "@/lib/login-branding";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ reason?: string }> }) {
+  const { reason } = await searchParams;
+  const notice = reason === "idle" ? "You were signed out after a period of inactivity. Please sign in again." : undefined;
   const { portal, backgroundUrl, schoolName, showSchoolName } = await getLoginBranding();
 
   if (portal === "parent") {
@@ -29,6 +31,7 @@ export default async function LoginPage() {
 
   return (
     <LoginClient
+      notice={notice}
       backgroundUrl={backgroundUrl}
       schoolName={schoolName}
       showSchoolName={showSchoolName}

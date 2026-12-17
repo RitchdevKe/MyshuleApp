@@ -3,6 +3,18 @@ import prisma from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { signToken } from "@/lib/auth";
 import { getPortalFromHost, getPortalHomePath, PortalType } from "@/lib/portal";
+import { clientIp, ipInRanges, loadSignInPolicy } from "@/lib/signin-security";
+
+/** Sign-in audit row (AuditLog needs a user, so only for known accounts). */
+async function auditLogin(tenantId: string, userId: string, action: string, ip: string | null, details: Record<string, unknown> = {}) {
+  try {
+    await prisma.auditLog.create({
+      data: { tenantId, userId, action, entityName: "User", entityId: userId, ipAddress: ip, details: { via: "sign-in", ...details } as any },
+    });
+  } catch (e) {
+    console.error("sign-in audit failed:", e);
+  }
+}
 
 const NON_TENANT_SUBDOMAINS = new Set(["app", "parent", "student", "localhost", "127"]);
 
@@ -61,14 +73,27 @@ export async function POST(request: Request) {
       }
     }
 
-    if (!user || user.status !== "ACTIVE") {
-      return NextResponse.json({ error: "Invalid credentials or inactive account" }, { status: 401 });
+    const ip = clientIp(request.headers);
+
+    if (!user) {
+      return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
-    // 2. Verify Password
+    // 2. Verify Password (before revealing anything about the account's state)
     const isValidPassword = await bcrypt.compare(password, user.passwordHash);
     if (!isValidPassword) {
+      const tu = user.tenantUsers[0];
+      if (tu) await auditLogin(tu.tenantId, user.id, "LOGIN_FAILED", ip, { reason: "wrong password" });
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
+    }
+
+    if (user.status !== "ACTIVE") {
+      const tu = user.tenantUsers[0];
+      if (tu) await auditLogin(tu.tenantId, user.id, "LOGIN_BLOCKED", ip, { reason: `account ${user.status}` });
+      return NextResponse.json(
+        { error: "This account has been suspended. Please contact your school administrator." },
+        { status: 403 }
+      );
     }
 
     // 3. Find Tenant Profile mapping based on Hostname
@@ -119,24 +144,49 @@ export async function POST(request: Request) {
       }
     }
 
-    // 5. Generate Session Token
+    // 5. School sign-in rules (Administration > Security)
+    const staffRecord = await prisma.staff.findFirst({
+      where: { tenantId: tenantUser.tenantId, userId: user.id },
+      select: { status: true },
+    });
+    if (staffRecord && (staffRecord.status === "RESIGNED" || staffRecord.status === "TERMINATED")) {
+      await auditLogin(tenantUser.tenantId, user.id, "LOGIN_BLOCKED", ip, { reason: `staff ${staffRecord.status}` });
+      return NextResponse.json(
+        { error: "This staff account is no longer active at this school. Please contact your school administrator." },
+        { status: 403 }
+      );
+    }
+
+    const policy = await loadSignInPolicy(tenantUser.tenantId);
+    if (policy.ipAllowList && !ipInRanges(ip, policy.ipAllowList)) {
+      await auditLogin(tenantUser.tenantId, user.id, "LOGIN_BLOCKED", ip, { reason: "IP not in allow-list" });
+      return NextResponse.json(
+        { error: "Sign-in is not allowed from this network. Your school only allows sign-in from approved locations." },
+        { status: 403 }
+      );
+    }
+
+    // 6. Generate Session Token
     const token = await signToken({
       userId: user.id,
       tenantId: tenantUser.tenantId,
       roleId: tenantUser.roleId,
       roleName: tenantUser.role.name,
       branchId: tenantUser.branchId,
+      idle: policy.idleMinutes,
+      seen: Math.floor(Date.now() / 1000),
     });
 
-    // 6. Update lastLoginAt
+    // 7. Update lastLoginAt and record the sign-in
     await prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
     });
+    await auditLogin(tenantUser.tenantId, user.id, "LOGIN", ip, { portal: effectivePortal });
 
     const redirectTo = getPortalHomePath(effectivePortal);
 
-    // 7. Set HTTP-Only Cookie
+    // 8. Set HTTP-Only Cookie
     const response = NextResponse.json(
       { success: true, role: tenantUser.role.name, redirectTo },
       { status: 200 }

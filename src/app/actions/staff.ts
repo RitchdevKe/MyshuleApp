@@ -7,6 +7,7 @@ import { getActor, stampCreate, stampUpdate, audit, type Actor } from "@/lib/own
 import type { Department } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import { loadSignInPolicy } from "@/lib/signin-security";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ADMIN_ROLE_RE = /admin|owner|principal/i;
@@ -39,6 +40,7 @@ export async function getStaff() {
         select: {
           id: true,
           email: true,
+          status: true,
           tenantUsers: { where: { tenantId }, include: { role: true } },
         },
       },
@@ -56,9 +58,9 @@ export async function getRoles() {
   });
 }
 
-function temporaryPassword() {
+function temporaryPassword(length = 12) {
   const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  return Array.from(crypto.randomBytes(12), (b) => alphabet[b % alphabet.length]).join("");
+  return Array.from(crypto.randomBytes(Math.max(12, length)), (b) => alphabet[b % alphabet.length]).join("");
 }
 
 export async function createStaff(data: {
@@ -96,7 +98,8 @@ export async function createStaff(data: {
     if (existingUser) return { success: false, error: "A user with that email already exists. Use Users > grant access instead." };
     if (dupNumber) return { success: false, error: "That employee number is already in use in this school." };
 
-    const tempPassword = temporaryPassword();
+    // At least the school's minimum password length (Administration > Security > Authentication).
+    const tempPassword = temporaryPassword((await loadSignInPolicy(tenantId)).minPasswordLength);
     const passwordHash = await bcrypt.hash(tempPassword, 10);
     const staff = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({ data: { email, passwordHash, status: "ACTIVE" } });
@@ -123,14 +126,35 @@ export async function suspendStaff(id: string) {
     const actor = gate.actor!;
     const staff = await prisma.staff.findFirst({ where: { id, tenantId: actor.tenantId }, select: { userId: true } });
     if (!staff) return { success: false, error: "Staff member not found." };
+    if (!staff.userId) return { success: false, error: "This staff member has no sign-in account to suspend." };
     if (staff.userId === actor.userId) return { success: false, error: "You cannot suspend yourself." };
-    await prisma.staff.updateMany({ where: { id, tenantId: actor.tenantId }, data: { status: "ON_LEAVE" } });
-    await audit(actor, "SUSPEND", "Staff", id, { status: "ON_LEAVE" });
+    const otherSchools = await prisma.tenantUser.count({ where: { userId: staff.userId, tenantId: { not: actor.tenantId } } });
+    if (otherSchools) return { success: false, error: "This account also belongs to another school, so it can't be suspended from here. Remove their access to this school instead." };
+    // Suspending blocks sign-in and ends any open session at its next request (see getSession).
+    await prisma.user.update({ where: { id: staff.userId }, data: { status: "SUSPENDED" } });
+    await audit(actor, "SUSPEND", "User", staff.userId, { staffId: id, status: "SUSPENDED" });
     revalidateStaff();
     return { success: true };
   } catch (error) {
     console.error("suspendStaff error:", error);
     return { success: false, error: "Failed to suspend staff member." };
+  }
+}
+
+export async function reactivateStaff(id: string) {
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const staff = await prisma.staff.findFirst({ where: { id, tenantId: actor.tenantId }, select: { userId: true } });
+    if (!staff?.userId) return { success: false, error: "Staff member not found." };
+    await prisma.user.updateMany({ where: { id: staff.userId, status: { not: "ACTIVE" } }, data: { status: "ACTIVE" } });
+    await audit(actor, "REACTIVATE", "User", staff.userId, { staffId: id, status: "ACTIVE" });
+    revalidateStaff();
+    return { success: true };
+  } catch (error) {
+    console.error("reactivateStaff error:", error);
+    return { success: false, error: "Failed to reactivate staff member." };
   }
 }
 

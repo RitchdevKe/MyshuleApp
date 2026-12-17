@@ -1,4 +1,6 @@
 import React from "react";
+import { redirect } from "next/navigation";
+import { getSession } from "@/lib/auth";
 import { getTenantProfile } from "@/app/actions/tenant";
 
 import HeaderProfileDropdown from "./HeaderProfileDropdown";
@@ -11,6 +13,8 @@ export default async function ParentPortalLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // Suspended or removed accounts lose access at once; the logout route clears the cookie.
+  if (!(await getSession())) redirect("/api/auth/logout");
   const profile = await getTenantProfile();
 
   return (

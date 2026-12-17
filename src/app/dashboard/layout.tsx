@@ -6,6 +6,7 @@ import { SidebarProvider } from "@/contexts/SidebarContext";
 import { SchoolLevelProvider } from "@/contexts/SchoolLevelContext";
 import { getTenantProfile } from "@/app/actions/tenant";
 import { getSession } from "@/lib/auth";
+import { redirect } from "next/navigation";
 import { getCurrentUserProfile } from "@/app/actions/profile";
 
 export default async function DashboardLayout({
@@ -13,8 +14,10 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const profile = await getTenantProfile();
   const session = await getSession();
+  // Suspended or removed accounts lose access at once; the logout route clears the cookie.
+  if (!session) redirect("/api/auth/logout");
+  const profile = await getTenantProfile();
   const userProfile = await getCurrentUserProfile();
   
   return (

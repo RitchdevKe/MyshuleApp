@@ -24,7 +24,7 @@ export default function AuthClient({ initialConfig }: { initialConfig: any }) {
         passwordLength,
       });
       if (!res.success) return setNotice({ ok: false, text: res.error || "Could not save." });
-      setNotice({ ok: true, text: "Saved. Note: these settings are recorded for this school but are not yet enforced at sign-in." });
+      setNotice({ ok: true, text: "Saved. The minimum password length applies to new temporary passwords. MFA and SSO are recorded but not yet available at sign-in." });
       router.refresh();
     });
   };
@@ -48,6 +48,9 @@ export default function AuthClient({ initialConfig }: { initialConfig: any }) {
                   <h3 className="font-bold text-slate-800 text-lg">Multi-Factor Authentication (MFA)</h3>
                   <p className="text-sm text-slate-500 font-medium mt-1 max-w-xl">
                      Require users to provide an additional layer of verification (Authenticator App or SMS) when logging in from unknown devices.
+                  </p>
+                  <p className="text-xs font-bold text-amber-700 bg-amber-50 rounded-lg px-3 py-2 mt-2 max-w-xl">
+                     Not available yet: there is no authenticator or SMS step at sign-in, so this switch is recorded only.
                   </p>
                   
                   <div className="mt-4 flex gap-4">

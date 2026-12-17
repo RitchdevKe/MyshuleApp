@@ -6,6 +6,7 @@ import { requireTenantId } from "@/lib/tenant";
 import { getActor, stampCreate, stampUpdate, audit, type Actor } from "@/lib/ownership";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import { loadSignInPolicy } from "@/lib/signin-security";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ADMIN_ROLE_RE = /admin|owner|principal/i;
@@ -94,10 +95,10 @@ async function checkRoleAndBranch(tenantId: string, roleId: string, branchId?: s
   return null;
 }
 
-function temporaryPassword() {
-  // 12 chars from an unambiguous alphabet; shown once to the admin who created the account.
+function temporaryPassword(length = 12) {
+  // At least 12 chars (or the school's minimum) from an unambiguous alphabet; shown once to the admin who created the account.
   const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  const bytes = crypto.randomBytes(12);
+  const bytes = crypto.randomBytes(Math.max(12, length));
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
@@ -127,7 +128,7 @@ export async function createUser(data: { email: string; roleId: string; branchId
       });
       userId = existing.id;
     } else {
-      tempPassword = temporaryPassword();
+      tempPassword = temporaryPassword((await loadSignInPolicy(tenantId)).minPasswordLength);
       const user = await prisma.user.create({
         data: {
           email,

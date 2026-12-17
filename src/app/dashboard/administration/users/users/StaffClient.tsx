@@ -2,7 +2,7 @@
 
 import React, { useState, useTransition } from "react";
 import { Users, Plus, Shield, Briefcase, Mail, CheckCircle2 } from "lucide-react";
-import { createStaff, suspendStaff, updateStaff } from "@/app/actions/staff";
+import { createStaff, reactivateStaff, suspendStaff, updateStaff } from "@/app/actions/staff";
 import { changeUserRole } from "@/app/actions/userManagement";
 import { useRouter } from "next/navigation";
 
@@ -96,6 +96,14 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
     startTransition(async () => {
       const res: any = await suspendStaff(id);
       triggerToast(res?.success ? "Staff member suspended" : res?.error || "Failed to suspend staff member");
+      router.refresh();
+    });
+  };
+
+  const handleReactivate = (id: string) => {
+    startTransition(async () => {
+      const res: any = await reactivateStaff(id);
+      triggerToast(res?.success ? "Staff member reactivated" : res?.error || "Failed to reactivate staff member");
       router.refresh();
     });
   };
@@ -197,9 +205,11 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
                   </td>
                   <td className="p-4">
                     <span className={`px-2 py-1 rounded text-xs font-bold ${
-                      staff.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-600' : 'bg-red-50 text-red-600'
+                      staff.user?.status === 'SUSPENDED' || staff.user?.status === 'LOCKED'
+                        ? 'bg-red-50 text-red-600'
+                        : staff.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-700'
                     }`}>
-                      {staff.status}
+                      {staff.user?.status === 'SUSPENDED' || staff.user?.status === 'LOCKED' ? staff.user.status : staff.status}
                     </span>
                   </td>
                   <td className="p-4 pr-6 text-right">
@@ -210,7 +220,16 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
                        >
                          Edit
                        </button>
-                       {staff.status === 'ACTIVE' && (
+                       {staff.user && staff.user.status !== 'ACTIVE' && (
+                         <button
+                           onClick={() => handleReactivate(staff.id)}
+                           disabled={isPending}
+                           className="text-xs font-bold text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 px-3 py-1.5 rounded-lg transition-colors border border-transparent hover:border-emerald-100 disabled:opacity-50"
+                         >
+                           Reactivate
+                         </button>
+                       )}
+                       {staff.user?.status === 'ACTIVE' && (
                          <button 
                            onClick={() => handleSuspend(staff.id)}
                            className="text-xs font-bold text-rose-500 hover:text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors border border-transparent hover:border-rose-100"

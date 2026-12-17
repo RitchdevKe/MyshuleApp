@@ -26,7 +26,7 @@ export default function PoliciesClient({ initialConfig }: { initialConfig: any }
         ipRanges
       });
       if (!res.success) return setNotice({ ok: false, text: res.error || "Could not save." });
-      setNotice({ ok: true, text: "Saved. Note: these settings are recorded for this school but are not yet enforced at sign-in." });
+      setNotice({ ok: true, text: "Saved. The IP allow-list applies at the next sign-in; the idle timeout applies to sessions started after this change. Device trust is recorded only." });
       router.refresh();
     });
   };

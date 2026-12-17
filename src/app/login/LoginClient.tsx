@@ -4,10 +4,12 @@ import React, { useState } from "react";
 import { Lock, Mail, ArrowRight, Sparkles, GraduationCap, Users, BookOpen, Eye, EyeOff, Bot } from "lucide-react";
 
 export default function LoginClient({
+  notice,
   backgroundUrl,
   schoolName,
   showSchoolName = true,
 }: {
+  notice?: string;
   backgroundUrl?: string;
   schoolName?: string;
   showSchoolName?: boolean;
@@ -139,6 +141,11 @@ export default function LoginClient({
 
             {/* Form */}
             <form className="space-y-5" onSubmit={handleLogin}>
+              {notice && !error && (
+                <div className="bg-amber-500/15 border border-amber-400/30 rounded-xl p-3 text-center">
+                  <p className="text-amber-100 text-xs font-bold">{notice}</p>
+                </div>
+              )}
               {error && (
                 <div className="bg-red-500/15 border border-red-400/30 rounded-xl p-3 text-center">
                   <p className="text-red-200 text-xs font-bold">{error}</p>

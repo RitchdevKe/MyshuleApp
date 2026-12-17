@@ -1,6 +1,8 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { headers } from "next/headers";
+import { clientIp, ipInRanges } from "@/lib/signin-security";
 import { requireTenantId } from "@/lib/tenant";
 import { stampCreate, audit } from "@/lib/ownership";
 import { requireAdminActor, errorMessage, readPolicy, writePolicy } from "@/app/dashboard/administration/security/_lib/admin";
@@ -48,6 +50,12 @@ export async function saveExtendedPoliciesConfig(config: {
     const effectiveWhitelist = config.ipWhitelist ?? current.ipWhitelist;
     if (effectiveWhitelist && effectiveRanges.length === 0)
       return { success: false, error: "Add at least one allowed IP range before turning on the IP allow-list." };
+    if (effectiveWhitelist) {
+      // Never let an admin lock themselves (and the school) out from where they are now.
+      const myIp = clientIp(await headers());
+      if (!ipInRanges(myIp, effectiveRanges))
+        return { success: false, error: `Your current address (${myIp || "unknown"}) is not in the allowed ranges, so saving this would lock you out. Add it first.` };
+    }
 
     const on = (v: boolean) => ({ status: v ? ("Active" as const) : ("Inactive" as const) });
     if (config.ipWhitelist !== undefined) await writePolicy(actor, "POLICY_IP_WHITELIST", on(!!config.ipWhitelist));

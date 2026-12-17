@@ -5,7 +5,9 @@ import {
   Printer, Download, ChevronDown, Award, BarChart2,
   TrendingUp, Users, Search
 } from "lucide-react";
-import { getClasses, getTerms, getStudentsReport } from "./actions";
+import { getClasses, getTerms, getStudentsReport, type Option } from "./actions";
+import { useSearchParams } from "next/navigation";
+import { downloadCsv } from "../_lib/csv";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const total = (s: number[]) => s.reduce((a, b) => a + b, 0);
@@ -28,8 +30,10 @@ function subjectStats(rows: any[], si: number) {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 export default function BroadsheetPage() {
-  const [classes, setClasses] = useState<string[]>([]);
-  const [terms, setTerms] = useState<string[]>([]);
+  const [classes, setClasses] = useState<Option[]>([]);
+  const [terms, setTerms] = useState<Option[]>([]);
+  const searchParams = useSearchParams();
+  const [ready, setReady] = useState(false);
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedTerm, setSelectedTerm] = useState("");
   
@@ -44,20 +48,17 @@ export default function BroadsheetPage() {
       try {
         const [cls, trms] = await Promise.all([getClasses(), getTerms()]);
         
-        // Add defaults if DB is empty
-        const finalCls = cls.length > 0 ? cls : ["Grade 4 East", "Grade 4 West"];
-        const finalTrms = trms.length > 0 ? trms : ["Term 1 – 2026", "Term 2 – 2026", "Term 3 – 2026"];
-        
-        setClasses(finalCls);
-        setTerms(finalTrms);
-        if (finalCls.length > 0) setSelectedClass(finalCls[0]);
-        if (finalTrms.length > 0) setSelectedTerm(finalTrms[0]);
+        setClasses(cls);
+        setTerms(trms);
+        setSelectedClass(searchParams.get("class") || "");
+        setSelectedTerm(searchParams.get("term") || trms[0]?.id || "");
+        setReady(true);
       } catch (error) {
         console.error("Failed to load filters", error);
       }
     }
     loadFilters();
-  }, []);
+  }, [searchParams]);
 
   // Fetch report data when filters change
   useEffect(() => {
@@ -77,10 +78,8 @@ export default function BroadsheetPage() {
     }
     
     // Always fetch, but only if selectedClass and selectedTerm are defined
-    if (selectedClass !== "" || selectedTerm !== "") {
-      loadData();
-    }
-  }, [selectedClass, selectedTerm]);
+    if (ready) loadData();
+  }, [ready, selectedClass, selectedTerm]);
 
   const raw = students;
 
@@ -114,8 +113,8 @@ export default function BroadsheetPage() {
             <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-2 text-xs font-black bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-colors">
               <Printer className="w-3.5 h-3.5" /> Print
             </button>
-            <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-2 text-xs font-black bg-white text-indigo-700 hover:bg-white/90 rounded-xl transition-colors shadow-md">
-              <Download className="w-3.5 h-3.5" /> Export PDF
+            <button onClick={() => downloadCsv("broadsheet.csv", [["Rank", "Adm No", "Name", "Gender", ...subjects, "Total", "Avg"], ...ranked.map((s, i) => [i + 1, s.admNo, s.name, s.gender, ...s.scores, s.total, s.avg])])} className="flex items-center gap-1.5 px-3 py-2 text-xs font-black bg-white text-indigo-700 hover:bg-white/90 rounded-xl transition-colors shadow-md">
+              <Download className="w-3.5 h-3.5" /> Export CSV
             </button>
           </div>
         </div>
@@ -123,8 +122,8 @@ export default function BroadsheetPage() {
         {/* Filters */}
         <div className="mt-4 flex flex-wrap gap-2">
           {[
-            { label: "Class",   value: selectedClass, setter: setSelectedClass, options: classes },
-            { label: "Term",    value: selectedTerm,  setter: setSelectedTerm,  options: terms },
+            { label: "Class",   value: selectedClass, setter: setSelectedClass, options: classes, all: "All classes" },
+            { label: "Term",    value: selectedTerm,  setter: setSelectedTerm,  options: terms, all: "All terms" },
           ].map(f => (
             <div key={f.label} className="relative">
               <select
@@ -132,7 +131,8 @@ export default function BroadsheetPage() {
                 onChange={e => f.setter(e.target.value)}
                 className="appearance-none pl-3 pr-8 py-2 text-xs font-black bg-white/10 border border-white/20 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-white/30 transition-all"
               >
-                {f.options.map(o => <option key={o} value={o} className="text-slate-800">{o}</option>)}
+                <option value="" className="text-slate-800">{f.all}</option>
+                {f.options.map(o => <option key={o.id} value={o.id} className="text-slate-800">{o.name}</option>)}
               </select>
               <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-white/60 pointer-events-none" />
             </div>

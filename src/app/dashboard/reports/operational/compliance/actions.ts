@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface DisciplinaryIncidentItem {
   id: string;
@@ -72,17 +73,12 @@ export interface ComplianceReportData {
 
 export async function getComplianceReportData(searchParams?: any): Promise<ComplianceReportData> {
   try {
-    const tenantId = searchParams?.tenantId;
+    const tenantId = await requireTenantId();
     const termId = searchParams?.termId;
     
     // Construct where clauses based on searchParams if available
-    const incidentWhere: any = {};
-    const auditWhere: any = {};
-    
-    if (tenantId) {
-      incidentWhere.tenantId = tenantId;
-      auditWhere.tenantId = tenantId;
-    }
+    const incidentWhere: any = { tenantId };
+    const auditWhere: any = { tenantId };
     
     // We could apply term/date filters here if needed
     // Assuming searchParams could have startDate and endDate
@@ -141,15 +137,15 @@ export async function getComplianceReportData(searchParams?: any): Promise<Compl
         take: 200,
       }),
       prisma.auditLog.count({ where: auditWhere }),
-      (prisma as any).securityPolicy?.count().catch(() => 0) || 0,
+      prisma.securityPolicy.count({ where: { tenantId } }).catch(() => 0),
       prisma.inspection.findMany({
-        where: incidentWhere, // using same tenant filter
+        where: { tenantId },
         include: { facility: true },
         take: 10,
         orderBy: { date: "desc" }
       }),
       prisma.certification.findMany({
-        where: incidentWhere, // using same tenant filter
+        where: { tenantId },
         take: 10,
         orderBy: { issueDate: "desc" }
       })

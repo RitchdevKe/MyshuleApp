@@ -1,22 +1,15 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { revalidatePath } from "next/cache";
+import { requireTenantId } from "@/lib/tenant";
+import { getActor, stampUpdate, audit } from "@/lib/ownership";
 
+/** Reports marked shared within this school. Sharing is a flag only; nothing is emailed. */
 export async function getSharedReports() {
   try {
-    const reports = await prisma.customReport.findMany({
-      orderBy: { createdAt: "desc" },
-    });
-    
-    // Filter out reports that do not have shared: true in config
-    const sharedReports = reports.filter((report) => {
-      if (!report.config) return false;
-      const config = report.config as any;
-      return config.shared === true;
-    });
-
-    return { success: true, data: sharedReports };
+    const tenantId = await requireTenantId();
+    const reports = await prisma.customReport.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+    return { success: true, data: reports.filter((r) => (r.config as any)?.shared === true) };
   } catch (error: any) {
     return { success: false, error: error.message };
   }
@@ -24,23 +17,12 @@ export async function getSharedReports() {
 
 export async function revokeShare(id: string) {
   try {
-    const report = await prisma.customReport.findUnique({
-      where: { id },
-    });
-    
-    if (!report) {
-      return { success: false, error: "Report not found" };
-    }
-
-    const config = (report.config as any) || {};
-    config.shared = false;
-
-    await prisma.customReport.update({
-      where: { id },
-      data: { config },
-    });
-
-    revalidatePath("/dashboard/reports/custom/shared");
+    const actor = await getActor();
+    const report = await prisma.customReport.findFirst({ where: { id, tenantId: actor.tenantId } });
+    if (!report) return { success: false, error: "Report not found" };
+    const config = { ...((report.config as any) || {}), shared: false };
+    await prisma.customReport.updateMany({ where: { id, tenantId: actor.tenantId }, data: { config, ...stampUpdate(actor) } });
+    await audit(actor, "UPDATE", "CustomReport", id, { shared: false });
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message };

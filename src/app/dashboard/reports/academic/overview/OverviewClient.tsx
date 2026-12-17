@@ -2,53 +2,40 @@
 
 import React from "react";
 import { BarChart2, TrendingUp, TrendingDown, Users, BookOpen, Printer, Download } from "lucide-react";
-import { applyFilter } from "./actions";
 
-type OverviewData = {
-  overallAverage: string;
-  passRate: string;
-  studentsImproved: string;
-  studentsDeclining: string;
-  outstanding: number;
-  atRisk: number;
-  trendData: { name: string; average: string }[];
-  topSubjects: { name: string; average: string }[];
-  totalStudents: number;
-  attendanceRate: string;
-};
+import { downloadCsv } from "../_lib/csv";
+import type { getOverviewData } from "./actions";
+
+type OverviewData = Awaited<ReturnType<typeof getOverviewData>>;
 
 export default function OverviewClient({ initialData }: { initialData: OverviewData }) {
-  const handlePrint = () => {
-    window.print();
-  };
-
-  const handleFilter = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    await applyFilter(formData);
-    alert("Filters applied!"); // Simple feedback for demo
+  const exportCsv = () => {
+    const d = initialData;
+    downloadCsv("academic-overview.csv", [
+      ["Metric", "Value"],
+      ["Overall average %", d.overallAverage], ["Pass rate %", d.passRate],
+      ["Students improved %", d.studentsImproved], ["Students declining %", d.studentsDeclining],
+      ["Outstanding (>=80)", d.outstanding], ["At risk (<40)", d.atRisk],
+      ["Active students", d.totalStudents], ["Attendance rate %", d.attendanceRate],
+      ["Exam results counted", d.resultCount], ["Attendance records counted", d.attendanceCount],
+      [], ["Class", "Students with results", "Average %", "Pass rate %"],
+      ...d.classBreakdown.map(c => [c.name, c.students, c.average, c.passRate]),
+      [], ["Term", "Average %"], ...d.trendData.map(t => [t.name, t.average]),
+    ]);
   };
 
   return (
     <div className="p-6 space-y-8">
-      {/* Action Bar */}
-      <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white/50 p-4 rounded-xl border border-slate-200 shadow-sm">
-        <form onSubmit={handleFilter} className="flex flex-wrap gap-2 items-center">
-          <select name="term" className="border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-700 bg-white">
-            <option value="all">All Terms</option>
-            <option value="term1">Term 1</option>
-            <option value="term2">Term 2</option>
-          </select>
-          <button type="submit" className="bg-indigo-600 text-white px-4 py-1.5 rounded-lg text-sm font-bold hover:bg-indigo-700 transition">
-            Apply Filters
-          </button>
-        </form>
+      <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white/50 p-4 rounded-xl border border-slate-200 shadow-sm print:hidden">
+        <p className="text-xs font-bold text-slate-500">
+          Based on {initialData.resultCount} exam results and {initialData.attendanceCount} attendance records for the selected filter.
+        </p>
         <div className="flex gap-2">
-          <button onClick={handlePrint} className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-bold hover:bg-slate-50 transition">
-            <Printer className="w-4 h-4" /> Print
+          <button onClick={() => window.print()} className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-bold hover:bg-slate-50 transition">
+            <Printer className="w-4 h-4" /> Print / PDF
           </button>
-          <button onClick={handlePrint} className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-bold hover:bg-slate-50 transition">
-            <Download className="w-4 h-4" /> Export PDF
+          <button onClick={exportCsv} className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-bold hover:bg-slate-50 transition">
+            <Download className="w-4 h-4" /> Export CSV
           </button>
         </div>
       </div>
@@ -154,74 +141,30 @@ export default function OverviewClient({ initialData }: { initialData: OverviewD
         </div>
       </div>
 
-      {/* Drilldown Concept Example */}
+      {/* Per-class breakdown (real) */}
       <div className="bg-white/80 backdrop-blur-xl border border-slate-200/60 rounded-2xl p-6 shadow-sm">
         <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4 flex items-center gap-2">
-           <Users className="w-4 h-4 text-indigo-500" /> Interactive Drill-down: Grade Performance
+           <Users className="w-4 h-4 text-indigo-500" /> Performance by Class
         </h3>
-        <p className="text-sm text-slate-500 mb-6">Select a grade to drill down into class, subject, and student level performance metrics.</p>
-        
-        <div className="space-y-3">
-          <div className="flex items-center justify-between p-4 bg-slate-50/50 border border-slate-200 rounded-xl hover:border-indigo-300 hover:shadow-md cursor-pointer transition-all group">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-black">8</div>
-              <div>
-                <div className="font-bold text-slate-800 group-hover:text-indigo-700">Grade 8</div>
-                <div className="text-xs text-slate-500 mt-0.5">240 Students • 4 Streams</div>
+        {initialData.classBreakdown.length === 0 ? (
+          <p className="text-sm text-slate-400">No exam results for the selected filter.</p>
+        ) : (
+          <div className="space-y-3">
+            {initialData.classBreakdown.map(c => (
+              <div key={c.name} className="flex items-center justify-between p-4 bg-slate-50/50 border border-slate-200 rounded-xl">
+                <div>
+                  <div className="font-bold text-slate-800">{c.name}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">{c.students} students with results</div>
+                </div>
+                <div className="text-right">
+                  <div className={`font-black text-lg ${Number(c.average) >= 50 ? "text-emerald-600" : "text-rose-600"}`}>{c.average}%</div>
+                  <div className="text-[10px] uppercase font-bold text-slate-400">Pass rate {c.passRate}%</div>
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-6">
-              <div className="text-right">
-                <div className="font-black text-lg text-emerald-600">72.4%</div>
-                <div className="text-[10px] uppercase font-bold text-emerald-600/70">+1.2% from last term</div>
-              </div>
-              <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center group-hover:bg-indigo-100 group-hover:border-indigo-200 transition-colors">
-                <BarChart2 className="w-4 h-4 text-slate-400 group-hover:text-indigo-600" />
-              </div>
-            </div>
+            ))}
           </div>
-
-          <div className="flex items-center justify-between p-4 bg-slate-50/50 border border-slate-200 rounded-xl hover:border-indigo-300 hover:shadow-md cursor-pointer transition-all group">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-black">7</div>
-              <div>
-                <div className="font-bold text-slate-800 group-hover:text-indigo-700">Grade 7</div>
-                <div className="text-xs text-slate-500 mt-0.5">235 Students • 4 Streams</div>
-              </div>
-            </div>
-            <div className="flex items-center gap-6">
-              <div className="text-right">
-                <div className="font-black text-lg text-slate-800">68.1%</div>
-                <div className="text-[10px] uppercase font-bold text-slate-400">Steady</div>
-              </div>
-              <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center group-hover:bg-indigo-100 group-hover:border-indigo-200 transition-colors">
-                <BarChart2 className="w-4 h-4 text-slate-400 group-hover:text-indigo-600" />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between p-4 bg-rose-50/30 border border-rose-100 rounded-xl hover:border-rose-300 hover:shadow-md cursor-pointer transition-all group">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center font-black">9</div>
-              <div>
-                <div className="font-bold text-slate-800 group-hover:text-rose-700">Grade 9</div>
-                <div className="text-xs text-slate-500 mt-0.5">180 Students • 3 Streams</div>
-              </div>
-            </div>
-            <div className="flex items-center gap-6">
-              <div className="text-right">
-                <div className="font-black text-lg text-rose-600">61.5%</div>
-                <div className="text-[10px] uppercase font-bold text-rose-600/70">-4.1% from last term</div>
-              </div>
-              <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center group-hover:bg-rose-100 group-hover:border-rose-200 transition-colors">
-                <BarChart2 className="w-4 h-4 text-slate-400 group-hover:text-rose-600" />
-              </div>
-            </div>
-          </div>
-
-        </div>
+        )}
       </div>
-
     </div>
   );
 }

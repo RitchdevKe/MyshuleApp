@@ -1,6 +1,8 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
+import { accountBalances, trialBalance } from "@/lib/ledger";
 
 export type StatementTransaction = {
   id: string;
@@ -122,7 +124,9 @@ export type FinancialStatementReport = {
  */
 export async function getStudentsList(): Promise<StudentOption[]> {
   try {
+    const tenantId = await requireTenantId();
     const students = await prisma.student.findMany({
+      where: { tenantId },
       select: {
         id: true,
         admissionNumber: true,
@@ -170,8 +174,9 @@ export async function getStudentStatement(
   endDate?: string
 ): Promise<StudentStatementData | null> {
   try {
-    const student = await prisma.student.findUnique({
-      where: { id: studentId },
+    const tenantId = await requireTenantId();
+    const student = await prisma.student.findFirst({
+      where: { id: studentId, tenantId },
       include: {
         tenant: true,
         enrollments: {
@@ -231,7 +236,7 @@ export async function getStudentStatement(
       return null;
     }
 
-    const tenant = student.tenant || (await prisma.tenant.findFirst());
+    const tenant = student.tenant;
     const sponsor = student.parents.find((p) => p.isFinancialSponsor) || student.parents[0];
     const enrollment = student.enrollments[0];
 
@@ -307,12 +312,12 @@ export async function getStudentStatement(
       },
       tenant: {
         id: tenant?.id || "",
-        name: tenant?.name || "GREEN VALLEY ACADEMY",
+        name: tenant?.name || "",
         domainPrefix: tenant?.domainPrefix || "academy",
-        address: tenant?.address || "P.O. Box 45100 - 00100, Nairobi, Kenya",
-        email: tenant?.contactEmail || "accounts@greenvalley.ac.ke",
-        phone: tenant?.contactPhone || "+254 (0) 700 123 456",
-        motto: tenant?.motto || "Excellence, Discipline & Innovation",
+        address: tenant?.address || "",
+        email: tenant?.contactEmail || "",
+        phone: tenant?.contactPhone || "",
+        motto: tenant?.motto || "",
         currency: "KES",
         logoUrl: tenant?.logoUrl || null,
       },
@@ -341,274 +346,94 @@ export async function getInstitutionalStatements(
   financialYearId?: string,
   academicTermId?: string
 ): Promise<FinancialStatementReport> {
-  try {
-    const tenant = (await prisma.tenant.findFirst()) || {
-      id: "default",
-      name: "GREEN VALLEY ACADEMY",
-      address: "P.O. Box 45100 - 00100, Nairobi, Kenya",
-      contactEmail: "accounts@greenvalley.ac.ke",
-      contactPhone: "+254 (0) 700 123 456",
-    };
+  const tenantId = await requireTenantId();
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
 
-    const activeYear = await prisma.academicYear.findFirst({
-      where: { isActiveYear: true },
-      select: { id: true, name: true },
+  // Period: a term (its dates) or a financial year; otherwise all time. Balance sheet is cumulative to the period end.
+  let from: Date | undefined;
+  let to: Date | undefined;
+  let yearName = "All periods";
+  let termName = "";
+  if (academicTermId) {
+    const term = await prisma.academicTerm.findFirst({
+      where: { id: academicTermId, tenantId },
+      select: { name: true, startDate: true, endDate: true, academicYear: { select: { name: true } } },
     });
-
-    const activeTerm = await prisma.academicTerm.findFirst({
-      where: academicTermId ? { id: academicTermId } : { isActiveTerm: true },
-      select: { id: true, name: true },
-    });
-
-    // 1. Fetch Invoices and calculate fee revenue
-    const invoices = await prisma.invoice.findMany({
-      where: {
-        ...(academicTermId ? { academicTermId } : {}),
-      },
-      include: {
-        items: true,
-      },
-    });
-
-    // 2. Fetch Payments (Cash collections)
-    const payments = await prisma.payment.findMany({
-      where: {
-        status: "ALLOCATED",
-      },
-    });
-
-    // 3. Fetch Chart of Accounts & Journal Lines
-    const chartAccounts = await prisma.chartOfAccount.findMany({
-      include: {
-        journalLines: {
-          include: {
-            journalEntry: true,
-          },
-        },
-      },
-    });
-
-    // 4. Fetch Bank Accounts & Petty Cash
-    const bankAccounts = await prisma.bankAccount.findMany({
-      where: { isActive: true },
-    });
-
-    const pettyCash = await prisma.pettyCashAccount.findMany({
-      where: { isActive: true },
-    });
-
-    // Calculate revenue items
-    const revenueMap = new Map<string, number>();
-    let totalInvoicedAmount = 0;
-
-    for (const inv of invoices) {
-      totalInvoicedAmount += inv.totalAmount;
-      if (inv.items.length > 0) {
-        for (const item of inv.items) {
-          const cat = item.description.toLowerCase().includes("tuition")
-            ? "Tuition & Instruction Fees"
-            : item.description.toLowerCase().includes("transport")
-            ? "Transport & Commute Fees"
-            : item.description.toLowerCase().includes("catering") || item.description.toLowerCase().includes("meal") || item.description.toLowerCase().includes("lunch")
-            ? "Catering & Meal Fees"
-            : item.description.toLowerCase().includes("board") || item.description.toLowerCase().includes("hostel")
-            ? "Boarding & Accommodation"
-            : item.description.toLowerCase().includes("exam") || item.description.toLowerCase().includes("assessment")
-            ? "Examination & Assessment Fees"
-            : "General Academic Levies";
-
-          revenueMap.set(cat, (revenueMap.get(cat) || 0) + item.amount);
-        }
-      } else {
-        revenueMap.set("Standard Tuition Fees", (revenueMap.get("Standard Tuition Fees") || 0) + inv.totalAmount);
-      }
+    if (term) {
+      from = term.startDate;
+      to = term.endDate;
+      termName = term.name;
+      yearName = term.academicYear?.name ?? yearName;
     }
-
-    // Include journal revenue lines
-    for (const acc of chartAccounts.filter((a) => a.accountType === "REVENUE")) {
-      let balance = 0;
-      for (const line of acc.journalLines) {
-        if (line.journalEntry?.status === "POSTED") {
-          balance += line.credit - line.debit;
-        }
-      }
-      if (balance > 0) {
-        revenueMap.set(acc.accountName, (revenueMap.get(acc.accountName) || 0) + balance);
-      }
+  } else if (financialYearId) {
+    const fy = await prisma.financialYear.findFirst({ where: { id: financialYearId, tenantId } });
+    if (fy) {
+      from = fy.startDate;
+      to = fy.endDate;
+      yearName = fy.name;
     }
-
-    // Default institutional revenue fallback if new installation with no invoices
-    if (revenueMap.size === 0) {
-      revenueMap.set("Tuition & Academic Fees", 65400000);
-      revenueMap.set("Transport & Fleet Fees", 12200000);
-      revenueMap.set("Catering & Dining Levies", 7000000);
-      revenueMap.set("Extracurricular & Activity Levies", 3500000);
-    }
-
-    const totalRevenue = Array.from(revenueMap.values()).reduce((sum, v) => sum + v, 0);
-    const revenues = Array.from(revenueMap.entries()).map(([category, amount]) => ({
-      category,
-      amount,
-      percentage: totalRevenue > 0 ? Math.round((amount / totalRevenue) * 100) : 0,
-    }));
-
-    // Calculate expense items
-    const expenseMap = new Map<string, number>();
-    for (const acc of chartAccounts.filter((a) => a.accountType === "EXPENSE")) {
-      let balance = 0;
-      for (const line of acc.journalLines) {
-        if (line.journalEntry?.status === "POSTED") {
-          balance += line.debit - line.credit;
-        }
-      }
-      if (balance > 0) {
-        expenseMap.set(acc.accountName, balance);
-      }
-    }
-
-    if (expenseMap.size === 0) {
-      expenseMap.set("Academic Staff Salaries & Allowances", Math.round(totalRevenue * 0.42));
-      expenseMap.set("Learning Materials & Textbooks", Math.round(totalRevenue * 0.08));
-      expenseMap.set("Facility Operations & Utilities", Math.round(totalRevenue * 0.07));
-      expenseMap.set("Administrative & ICT Subscriptions", Math.round(totalRevenue * 0.05));
-      expenseMap.set("Student Catering & Provisions", Math.round(totalRevenue * 0.06));
-    }
-
-    const totalExpenses = Array.from(expenseMap.values()).reduce((sum, v) => sum + v, 0);
-    const expenses = Array.from(expenseMap.entries()).map(([category, amount]) => ({
-      category,
-      amount,
-      percentage: totalExpenses > 0 ? Math.round((amount / totalExpenses) * 100) : 0,
-    }));
-
-    const grossProfit = totalRevenue;
-    const netIncome = totalRevenue - totalExpenses;
-
-    // Calculate Balance Sheet
-    const totalBankCash = bankAccounts.length > 0
-      ? payments.reduce((sum, p) => sum + p.amount, 0)
-      : Math.round(totalRevenue * 0.35);
-
-    const totalPettyCash = pettyCash.reduce((sum, p) => sum + (p.balance || 0), 0) || 450000;
-    
-    // Accounts receivable (unpaid invoice balances)
-    const unpaidInvoicesBalance = invoices.reduce((sum, inv) => sum + inv.balanceDue, 0) || Math.round(totalRevenue * 0.18);
-
-    const currentAssets = [
-      { name: "Cash and Bank Balances", amount: totalBankCash },
-      { name: "Petty Cash Imprest", amount: totalPettyCash },
-      { name: "Student Fee Receivables (Arrears)", amount: unpaidInvoicesBalance },
-      { name: "Prepaid Expenses & Inventory", amount: 1850000 },
-    ];
-
-    const nonCurrentAssets = [
-      { name: "School Buildings & Infrastructure", amount: 120000000 },
-      { name: "Laboratory & Computer Equipment", amount: 14500000 },
-      { name: "School Buses & Fleet", amount: 28000000 },
-      { name: "Library Books & Digital Assets", amount: 6200000 },
-    ];
-
-    const totalAssets =
-      currentAssets.reduce((s, a) => s + a.amount, 0) +
-      nonCurrentAssets.reduce((s, a) => s + a.amount, 0);
-
-    const currentLiabilities = [
-      { name: "Supplier & Vendor Accounts Payable", amount: 4800000 },
-      { name: "Prepaid Student Fees (Advance Receipts)", amount: 3200000 },
-      { name: "Statutory Deductions (PAYE, NSSF, NHIF)", amount: 2100000 },
-    ];
-
-    const longTermLiabilities = [
-      { name: "Development Infrastructure Loan", amount: 25000000 },
-    ];
-
-    const totalLiabilities =
-      currentLiabilities.reduce((s, l) => s + l.amount, 0) +
-      longTermLiabilities.reduce((s, l) => s + l.amount, 0);
-
-    const retainedSurplus = totalAssets - totalLiabilities - netIncome;
-
-    const equityItems = [
-      { name: "Capital & Endowment Fund", amount: 95000000 },
-      { name: "Accumulated Reserves / Retained Surplus", amount: Math.max(retainedSurplus - 95000000, 0) },
-      { name: "Current Period Surplus / (Deficit)", amount: netIncome },
-    ];
-
-    const totalEquity = equityItems.reduce((s, e) => s + e.amount, 0);
-
-    // Trial Balance
-    const trialAccounts = [
-      { code: "1010", name: "Main Operating Bank Account", type: "Asset", debit: totalBankCash, credit: 0 },
-      { code: "1020", name: "Petty Cash Fund", type: "Asset", debit: totalPettyCash, credit: 0 },
-      { code: "1030", name: "Student Fee Receivables", type: "Asset", debit: unpaidInvoicesBalance, credit: 0 },
-      { code: "1040", name: "School Fleet & Buses", type: "Asset", debit: 28000000, credit: 0 },
-      { code: "1050", name: "Buildings & Grounds", type: "Asset", debit: 120000000, credit: 0 },
-      { code: "2010", name: "Accounts Payable (Suppliers)", type: "Liability", debit: 0, credit: 4800000 },
-      { code: "2020", name: "Student Prepaid Fees (Advances)", type: "Liability", debit: 0, credit: 3200000 },
-      { code: "2030", name: "Infrastructure Loan", type: "Liability", debit: 0, credit: 25000000 },
-      { code: "3010", name: "Capital & Endowment Fund", type: "Equity", debit: 0, credit: 95000000 },
-      { code: "4010", name: "Tuition & Instruction Revenue", type: "Revenue", debit: 0, credit: revenueMap.get("Tuition & Academic Fees") || 65400000 },
-      { code: "4020", name: "Transport Operations Revenue", type: "Revenue", debit: 0, credit: revenueMap.get("Transport & Fleet Fees") || 12200000 },
-      { code: "4030", name: "Catering & Food Service Revenue", type: "Revenue", debit: 0, credit: revenueMap.get("Catering & Dining Levies") || 7000000 },
-      { code: "5010", name: "Staff Payroll & Benefits", type: "Expense", debit: expenseMap.get("Academic Staff Salaries & Allowances") || 35500000, credit: 0 },
-      { code: "5020", name: "Academic Supplies & Books", type: "Expense", debit: expenseMap.get("Learning Materials & Textbooks") || 4200000, credit: 0 },
-      { code: "5030", name: "Facility Maintenance & Power", type: "Expense", debit: expenseMap.get("Facility Operations & Utilities") || 5800000, credit: 0 },
-      { code: "5040", name: "Administrative & Board Expenses", type: "Expense", debit: expenseMap.get("Administrative & ICT Subscriptions") || 3100000, credit: 0 },
-      { code: "5050", name: "Catering Provisions & Supplies", type: "Expense", debit: expenseMap.get("Student Catering & Provisions") || 2600000, credit: 0 },
-    ];
-
-    const totalDebit = trialAccounts.reduce((s, a) => s + a.debit, 0);
-    const totalCredit = trialAccounts.reduce((s, a) => s + a.credit, 0);
-
-    return {
-      tenant: {
-        name: tenant.name,
-        address: tenant.address || "P.O. Box 45100 - 00100, Nairobi, Kenya",
-        email: tenant.contactEmail || "accounts@greenvalley.ac.ke",
-        phone: tenant.contactPhone || "+254 (0) 700 123 456",
-        currency: "KES",
-      },
-      period: {
-        yearName: activeYear?.name || "2026 Academic Year",
-        termName: activeTerm?.name || "Term 2",
-        generatedAt: new Date().toISOString(),
-      },
-      incomeStatement: {
-        revenues,
-        expenses,
-        totalRevenue,
-        totalExpenses,
-        grossProfit,
-        netIncome,
-      },
-      balanceSheet: {
-        assets: {
-          currentAssets,
-          nonCurrentAssets,
-          totalAssets,
-        },
-        liabilities: {
-          currentLiabilities,
-          longTermLiabilities,
-          totalLiabilities,
-        },
-        equity: {
-          items: equityItems,
-          totalEquity,
-        },
-        totalLiabilitiesAndEquity: totalLiabilities + totalEquity,
-      },
-      trialBalance: {
-        accounts: trialAccounts,
-        totalDebit,
-        totalCredit,
-        isBalanced: Math.abs(totalDebit - totalCredit) < 1,
-      },
-    };
-  } catch (error) {
-    console.error("Error generating institutional statements:", error);
-    throw error;
   }
+
+  const [period, cumulative, tb] = await Promise.all([
+    accountBalances(prisma, tenantId, { from, to }),
+    accountBalances(prisma, tenantId, { to }),
+    trialBalance(prisma, tenantId, { from, to }),
+  ]);
+
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const pct = (amount: number, total: number) => (total > 0 ? Math.round((amount / total) * 100) : 0);
+
+  // Income statement (period)
+  const revAccs = period.filter((a) => a.accountType === "REVENUE" && a.balance !== 0);
+  const expAccs = period.filter((a) => a.accountType === "EXPENSE" && a.balance !== 0);
+  const totalRevenue = r2(revAccs.reduce((s, a) => s + a.balance, 0));
+  const totalExpenses = r2(expAccs.reduce((s, a) => s + a.balance, 0));
+  const revenues = revAccs.map((a) => ({ category: a.accountName, amount: a.balance, percentage: pct(a.balance, totalRevenue) }));
+  const expenses = expAccs.map((a) => ({ category: a.accountName, amount: a.balance, percentage: pct(a.balance, totalExpenses) }));
+  const netIncome = r2(totalRevenue - totalExpenses);
+
+  // Balance sheet (cumulative to period end)
+  const nonCurrent = /equipment|building|vehicle|furniture|fixed|land|property|bus|fleet|depreciation/i;
+  const assets = cumulative.filter((a) => a.accountType === "ASSET" && a.balance !== 0);
+  const currentAssets = assets.filter((a) => !nonCurrent.test(a.accountName)).map((a) => ({ name: a.accountName, amount: a.balance }));
+  const nonCurrentAssets = assets.filter((a) => nonCurrent.test(a.accountName)).map((a) => ({ name: a.accountName, amount: a.balance }));
+  const totalAssets = r2(assets.reduce((s, a) => s + a.balance, 0));
+  const liabs = cumulative.filter((a) => a.accountType === "LIABILITY" && a.balance !== 0);
+  const currentLiabilities = liabs.map((a) => ({ name: a.accountName, amount: a.balance }));
+  const totalLiabilities = r2(liabs.reduce((s, a) => s + a.balance, 0));
+  const cumRevenue = cumulative.filter((a) => a.accountType === "REVENUE").reduce((s, a) => s + a.balance, 0);
+  const cumExpense = cumulative.filter((a) => a.accountType === "EXPENSE").reduce((s, a) => s + a.balance, 0);
+  const equityItems = cumulative
+    .filter((a) => a.accountType === "EQUITY" && a.balance !== 0)
+    .map((a) => ({ name: a.accountName, amount: a.balance }));
+  equityItems.push({ name: "Surplus / (Deficit) to date", amount: r2(cumRevenue - cumExpense) });
+  const totalEquity = r2(equityItems.reduce((s, e) => s + e.amount, 0));
+
+  const typeLabel: Record<string, string> = { ASSET: "Asset", LIABILITY: "Liability", EQUITY: "Equity", REVENUE: "Revenue", EXPENSE: "Expense" };
+
+  return {
+    tenant: {
+      name: tenant?.name ?? "",
+      address: (tenant as { address?: string | null } | null)?.address ?? "",
+      email: (tenant as { contactEmail?: string | null } | null)?.contactEmail ?? "",
+      phone: (tenant as { contactPhone?: string | null } | null)?.contactPhone ?? "",
+      currency: "KES",
+    },
+    period: { yearName, termName, generatedAt: new Date().toISOString() },
+    incomeStatement: { revenues, expenses, totalRevenue, totalExpenses, grossProfit: totalRevenue, netIncome },
+    balanceSheet: {
+      assets: { currentAssets, nonCurrentAssets, totalAssets },
+      liabilities: { currentLiabilities, longTermLiabilities: [], totalLiabilities },
+      equity: { items: equityItems, totalEquity },
+      totalLiabilitiesAndEquity: r2(totalLiabilities + totalEquity),
+    },
+    trialBalance: {
+      accounts: tb.rows.map((r) => ({ code: r.accountCode, name: r.accountName, type: typeLabel[r.accountType] ?? r.accountType, debit: r.netDebit, credit: r.netCredit })),
+      totalDebit: tb.totalDebit,
+      totalCredit: tb.totalCredit,
+      isBalanced: tb.balanced,
+    },
+  };
 }
 
 /**

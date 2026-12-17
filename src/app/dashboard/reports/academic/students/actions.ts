@@ -1,86 +1,61 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
+import { studentWhere } from "../_lib/scope";
 
-export async function getClasses() {
-  const classes = await prisma.class.findMany({
-    select: { name: true },
-    distinct: ["name"],
-    orderBy: { name: "asc" },
-  });
-  return classes.map(c => c.name);
+export type Option = { id: string; name: string };
+
+export async function getClasses(): Promise<Option[]> {
+  const tenantId = await requireTenantId();
+  return prisma.class.findMany({ where: { tenantId }, select: { id: true, name: true }, orderBy: { name: "asc" } });
 }
 
-export async function getTerms() {
+export async function getTerms(): Promise<Option[]> {
+  const tenantId = await requireTenantId();
   const terms = await prisma.academicTerm.findMany({
-    select: { name: true },
-    distinct: ["name"],
-    orderBy: { name: "asc" },
+    where: { tenantId },
+    select: { id: true, name: true, academicYear: { select: { name: true } } },
+    orderBy: { startDate: "desc" },
   });
-  return terms.map(t => t.name);
+  return terms.map(t => ({ id: t.id, name: `${t.name} (${t.academicYear.name})` }));
 }
 
-export async function getStudentsReport(className?: string, termName?: string) {
-  // Fetch students, optionally filtering by class
+/** Broadsheet: students of the class with results in the term; one score per subject (mean of that term's exams). */
+export async function getStudentsReport(classId?: string, termId?: string) {
+  const tenantId = await requireTenantId();
   const students = await prisma.student.findMany({
-    where: {
-      ...(className && {
-        enrollments: {
-          some: {
-            class: {
-              name: className
-            }
-          }
-        }
-      })
-    },
-    include: {
+    where: studentWhere(tenantId, { classId: classId || undefined }),
+    orderBy: { admissionNumber: "asc" },
+    select: {
+      admissionNumber: true, firstName: true, lastName: true, gender: true,
       examResults: {
-        where: {
-          ...(termName && {
-            exam: {
-              academicTerm: {
-                name: termName
-              }
-            }
-          })
-        },
-        include: {
-          subject: true,
-        }
+        where: { tenantId, numericScore: { not: null }, ...(termId ? { exam: { tenantId, academicTermId: termId } } : {}) },
+        select: { numericScore: true, subject: { select: { name: true } } },
       },
-      enrollments: {
-        include: {
-          class: true
-        }
-      }
     },
   });
 
-  // Subjects in a fixed order for the report, or dynamically from DB
-  const subjects = await prisma.subject.findMany({
-    orderBy: { name: "asc" }
-  });
-  const subjectNames = subjects.map(s => s.name);
+  const subjectSet = new Set<string>();
+  students.forEach(s => s.examResults.forEach(r => subjectSet.add(r.subject.name)));
+  const subjects = Array.from(subjectSet).sort();
 
-  // If no subjects exist in DB, fallback to default
-  const defaultSubjects = ["Math", "English", "Kiswahili", "Science", "SST", "CRE", "Creative Arts"];
-  const finalSubjects = subjectNames.length > 0 ? subjectNames : defaultSubjects;
-
-  const data = students.map((student) => {
-    // Map scores to finalSubjects array in order
-    const scores = finalSubjects.map((subName) => {
-      const result = student.examResults.find(r => r.subject?.name === subName);
-      return result?.numericScore || 0;
+  const data = students
+    .filter(s => s.examResults.length > 0)
+    .map(student => {
+      const per: Record<string, { sum: number; n: number }> = {};
+      student.examResults.forEach(r => {
+        (per[r.subject.name] ??= { sum: 0, n: 0 });
+        per[r.subject.name].sum += r.numericScore!;
+        per[r.subject.name].n++;
+      });
+      return {
+        admNo: student.admissionNumber,
+        name: `${student.firstName} ${student.lastName}`,
+        gender: student.gender === "MALE" ? "M" : student.gender === "FEMALE" ? "F" : "-",
+        scores: subjects.map(sub => (per[sub] ? Math.round((per[sub].sum / per[sub].n) * 10) / 10 : 0)),
+      };
     });
 
-    return {
-      admNo: student.admissionNumber,
-      name: `${student.firstName} ${student.lastName}`,
-      gender: student.gender === "MALE" ? "M" : student.gender === "FEMALE" ? "F" : "M", // Fallback
-      scores,
-    };
-  });
-
-  return { data, subjects: finalSubjects };
+  return { data, subjects };
 }

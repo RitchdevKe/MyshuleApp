@@ -36,16 +36,16 @@ export default function PredictionsClient({ initialData }: { initialData: Predic
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {/* Financial Prediction Card */}
         <div className="rounded-3xl bg-slate-900/50 backdrop-blur-xl border border-slate-800 p-6">
-          <h3 className="text-lg font-medium text-white mb-2">Projected Revenue</h3>
+          <h3 className="text-lg font-medium text-white mb-2">Outstanding Fees (open invoices)</h3>
           <p className="text-3xl font-bold text-emerald-400">
             {formatCurrency(data.projectedRevenue)}
           </p>
           <p className="text-sm text-slate-400 mt-2">
-            Based on unpaid invoices.
+            Balance still due on unpaid and partially paid invoices.
           </p>
           <div className="mt-4 flex items-center justify-between">
             <span className="text-sm font-medium text-slate-300">
-              Expected Conversion Rate
+              Already collected on these invoices
             </span>
             <span className="text-sm font-bold text-white">
               {data.revenueGrowthPercent.toFixed(1)}%
@@ -71,7 +71,7 @@ export default function PredictionsClient({ initialData }: { initialData: Predic
             {data.atRiskStudentsCount}
           </p>
           <p className="text-sm text-slate-400 mt-2">
-            Students predicted to score below passing grade based on current report cards.
+            Report cards with an average score below 50 (current results, not a prediction).
           </p>
           <div className="mt-6 flex gap-3">
             <button

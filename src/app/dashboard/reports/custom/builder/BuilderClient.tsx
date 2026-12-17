@@ -4,13 +4,16 @@ import React, { useState } from "react";
 import { saveCustomReport } from "./actions";
 import { useRouter } from "next/navigation";
 
-export default function BuilderClient() {
+type Initial = { id: string; name: string; description: string; type: string; sources: string[] } | null;
+
+export default function BuilderClient({ initial }: { initial?: Initial }) {
   const router = useRouter();
   
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [type, setType] = useState("FINANCIAL");
-  const [sources, setSources] = useState<string[]>([]);
+  const [name, setName] = useState(initial?.name ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [type, setType] = useState(initial?.type ?? "FINANCIAL");
+  const [sources, setSources] = useState<string[]>(initial?.sources ?? []);
+  const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   
   const handleAddSource = () => {
@@ -30,27 +33,33 @@ export default function BuilderClient() {
   };
   
   const handleSave = async () => {
+    setError(null);
     if (!name.trim()) {
-      alert("Report name is required");
+      setError("Report name is required");
+      return;
+    }
+    if (sources.filter((s) => s !== "New Source").length === 0) {
+      setError("Add at least one data source");
       return;
     }
     
     setIsSaving(true);
     try {
       const result = await saveCustomReport({
+        id: initial?.id,
         name,
         description,
         type,
-        config: { sources },
+        config: { sources: sources.filter((s) => s !== "New Source") },
       });
       
       if (result.success) {
         router.push("/dashboard/reports/custom/my-reports");
       } else {
-        alert("Error saving report: " + result.error);
+        setError(result.error || "Could not save the report");
       }
     } catch (err: any) {
-      alert("Error: " + err.message);
+      setError(err.message);
     } finally {
       setIsSaving(false);
     }
@@ -61,7 +70,7 @@ export default function BuilderClient() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-semibold text-slate-100">Report Builder</h1>
-          <p className="text-sm text-slate-400 mt-1">Create a new custom report</p>
+          <p className="text-sm text-slate-400 mt-1">{initial ? `Editing "${initial.name}"` : "Create a new custom report"}. Reports always run against this school's data only.</p>
         </div>
       </div>
 
@@ -131,7 +140,7 @@ export default function BuilderClient() {
                       <option value="Invoices">Invoices Data</option>
                       <option value="Payments">Payments Data</option>
                       <option value="Students">Students Roster</option>
-                      <option value="Expenses">Expenses</option>
+                      <option value="Expenses">Expenses (ledger)</option>
                       <option value="Attendance">Attendance Records</option>
                       <option value="Exams">Exam Results</option>
                     </select>
@@ -150,6 +159,7 @@ export default function BuilderClient() {
             )}
           </div>
 
+          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
           <div className="pt-8 flex justify-end gap-3 border-t border-slate-800">
             <button
               onClick={() => router.back()}

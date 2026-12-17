@@ -1,18 +1,12 @@
 import { getPredictions } from "./actions";
 import PredictionsClient from "./PredictionsClient";
-// Assuming you have a way to get tenantId, e.g., from auth/cookies, but for simplicity here we might need to fetch a default or mock tenantId if it's not provided by layout.
-// I will just fetch the first tenant to make it work, as auth is usually outside the scope of the specific component unless specified.
-import prisma from "@/lib/prisma";
 
 export const metadata = {
   title: "AI Predictions - Reports",
 };
 
 export default async function PredictionsPage() {
-  const firstTenant = await prisma.tenant.findFirst();
-  const tenantId = firstTenant?.id || "";
-
-  const predictionsData = await getPredictions(tenantId);
+  const predictionsData = await getPredictions();
 
   return (
     <div className="flex-1 space-y-6">
@@ -20,7 +14,7 @@ export default async function PredictionsPage() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-white">AI Predictions</h2>
           <p className="text-slate-400">
-            Predictive analytics for academics and financials.
+            Early-warning indicators computed from this school's current records. These are not statistical forecasts.
           </p>
         </div>
       </div>

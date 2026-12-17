@@ -1,144 +1,110 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
-export async function getRecommendations() {
-  const recommendations = [];
-  
-  const firstTenant = await prisma.tenant.findFirst();
-  if (!firstTenant) return [];
-  const tenantId = firstTenant.id;
+type Recommendation = {
+  id: string;
+  title: string;
+  description: string;
+  type: string;
+  actionLabel: string;
+  overloadedRoutes?: { name: string; count: number }[];
+};
 
-  // 1. Staff to Student Ratio
-  const studentCount = await prisma.student.count({ where: { tenantId } });
-  const staffCount = await prisma.staff.count({ where: { tenantId } });
+/** Rule-based suggestions from the signed-in school's own records (no invented figures). */
+export async function getRecommendations(): Promise<Recommendation[]> {
+  const tenantId = await requireTenantId();
+  const recommendations: Recommendation[] = [];
 
-  const ratio = staffCount > 0 ? studentCount / staffCount : studentCount;
-  
-  if (ratio > 30 || ratio === 0) {
-    recommendations.push({
-      id: "rec-hiring",
-      title: "High Student-to-Staff Ratio",
-      description: `The current ratio is ${ratio.toFixed(1)}:1 (Target: 30:1). Consider hiring more teachers.`,
-      type: "HIRING",
-      actionLabel: "Draft job posting",
-    });
+  // 1. Student : staff ratio (active only)
+  const [studentCount, staffCount] = await Promise.all([
+    prisma.student.count({ where: { tenantId, status: "ACTIVE" } }),
+    prisma.staff.count({ where: { tenantId, status: "ACTIVE" } }),
+  ]);
+  if (staffCount === 0) {
+    recommendations.push({ id: "rec-hiring", title: "No active staff recorded", description: `There are ${studentCount} active students but no active staff records. Add staff in Human Resources.`, type: "HIRING", actionLabel: "Draft job posting" });
   } else {
-    recommendations.push({
-      id: "rec-hiring-ok",
-      title: "Optimal Staffing",
-      description: `Your student-to-staff ratio is ${ratio.toFixed(1)}:1, which is within the target of 30:1. No immediate hiring needed.`,
-      type: "HIRING",
-      actionLabel: "Draft job posting (Backup)",
-    });
+    const ratio = studentCount / staffCount;
+    recommendations.push(
+      ratio > 30
+        ? { id: "rec-hiring", title: "High Student-to-Staff Ratio", description: `${studentCount} active students and ${staffCount} active staff: ${ratio.toFixed(1)}:1 (target 30:1). Consider hiring.`, type: "HIRING", actionLabel: "Draft job posting" }
+        : { id: "rec-hiring-ok", title: "Staffing within target", description: `${studentCount} active students and ${staffCount} active staff: ${ratio.toFixed(1)}:1, within the 30:1 target.`, type: "HIRING", actionLabel: "Draft job posting" }
+    );
   }
 
-  // 2. Transport Routes Analysis
-  const routes = await prisma.transportRoute.findMany({
-    where: { tenantId },
-    include: {
-      _count: {
-        select: { assignments: true },
-      },
-    },
-  });
-
-  const overloadedRoutes = routes.filter(r => r._count.assignments > 10); // low threshold for testing
-
-  if (overloadedRoutes.length > 0) {
+  // 2. Transport: assigned students vs the route's vehicle capacity (matched by plate)
+  const [routes, vehicles] = await Promise.all([
+    prisma.transportRoute.findMany({ where: { tenantId }, include: { _count: { select: { assignments: true } } } }),
+    prisma.vehicle.findMany({ where: { tenantId }, select: { registrationNumber: true, capacity: true } }),
+  ]);
+  const capByPlate = new Map(vehicles.map((v) => [v.registrationNumber.replace(/\s+/g, "").toUpperCase(), v.capacity]));
+  if (routes.length === 0) {
+    recommendations.push({ id: "rec-transport", title: "No transport routes", description: "No transport routes are recorded for this school, so there is nothing to analyse.", type: "TRANSPORT", actionLabel: "" });
+  } else {
+    const rows = routes.map((r) => {
+      const cap = r.vehiclePlate ? capByPlate.get(r.vehiclePlate.replace(/\s+/g, "").toUpperCase()) : undefined;
+      return { name: r.routeName, count: r._count.assignments, cap };
+    });
+    const over = rows.filter((r) => r.cap != null && r.cap > 0 && r.count > r.cap);
     recommendations.push({
       id: "rec-transport",
-      title: "Transport Route Overload",
-      description: `${overloadedRoutes.length} route(s) exceed normal capacity (e.g., ${overloadedRoutes[0].routeName} has ${overloadedRoutes[0]._count.assignments} students).`,
+      title: over.length ? "Transport routes over vehicle capacity" : "Transport routes within capacity",
+      description: over.length
+        ? `${over.length} route(s) have more assigned students than seats on their vehicle.`
+        : `${routes.length} route(s); none has more assigned students than its vehicle's seats.`,
       type: "TRANSPORT",
-      actionLabel: "View proposed routes",
-      overloadedRoutes: overloadedRoutes.map(r => ({ name: r.routeName, count: r._count.assignments }))
-    });
-  } else if (routes.length === 0) {
-    recommendations.push({
-      id: "rec-transport-dummy",
-      title: "Optimize Transport Routes",
-      description: `No transport routes exist. Based on student locations, 3 routes are recommended.`,
-      type: "TRANSPORT",
-      actionLabel: "View proposed routes",
-      overloadedRoutes: [{ name: "Proposed Route A", count: 12 }, { name: "Proposed Route B", count: 8 }]
-    });
-  } else {
-     recommendations.push({
-      id: "rec-transport-opt",
-      title: "Transport Route Optimization",
-      description: `Routes are under capacity. You can merge routes to save costs.`,
-      type: "TRANSPORT",
-      actionLabel: "View proposed routes",
-      overloadedRoutes: routes.map(r => ({ name: r.routeName + " (Underutilized)", count: r._count.assignments }))
+      actionLabel: "View route breakdown",
+      overloadedRoutes: rows.map((r) => ({ name: r.cap != null ? `${r.name} (${r.cap} seats)` : `${r.name} (no vehicle capacity)`, count: r.count })),
     });
   }
 
-  // 3. Meeting Invites
-  const incidentCount = await prisma.disciplinaryIncident.count({
-    where: {
-      tenantId,
-      incidentDate: { gte: new Date(new Date().setDate(new Date().getDate() - 30)) }
-    }
-  });
-
+  // 3. Discipline in the last 30 days
+  const since = new Date();
+  since.setDate(since.getDate() - 30);
+  const incidentCount = await prisma.disciplinaryIncident.count({ where: { tenantId, incidentDate: { gte: since } } });
   if (incidentCount > 0) {
-    recommendations.push({
-      id: "rec-meeting",
-      title: "Recent Disciplinary Issues",
-      description: `There have been ${incidentCount} incidents in the last 30 days. Recommend a staff or PTA meeting to address behavior.`,
-      type: "MEETING",
-      actionLabel: "Generate meeting invites",
-    });
-  } else {
-    recommendations.push({
-      id: "rec-meeting-general",
-      title: "End of Term Review Required",
-      description: "It is recommended to schedule a review meeting with the teaching staff to discuss term progress.",
-      type: "MEETING",
-      actionLabel: "Generate meeting invites",
-    });
+    recommendations.push({ id: "rec-meeting", title: "Recent Disciplinary Issues", description: `${incidentCount} incident(s) recorded in the last 30 days. Consider a staff or PTA meeting on behaviour.`, type: "MEETING", actionLabel: "Draft meeting invite" });
   }
 
   return recommendations;
 }
 
 export async function generateJobPosting() {
-  const firstTenant = await prisma.tenant.findFirst();
-  const tenantId = firstTenant?.id || "";
+  const tenantId = await requireTenantId();
+  const [tenant, staffCount, studentCount] = await Promise.all([
+    prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
+    prisma.staff.count({ where: { tenantId, status: "ACTIVE" } }),
+    prisma.student.count({ where: { tenantId, status: "ACTIVE" } }),
+  ]);
+  const ratio = staffCount > 0 ? (studentCount / staffCount).toFixed(1) : "n/a";
+  return `DRAFT - edit before use (nothing has been posted)
 
-  const staffCount = await prisma.staff.count({ where: { tenantId } });
-  const studentCount = await prisma.student.count({ where: { tenantId } });
-  const ratio = staffCount > 0 ? (studentCount / staffCount).toFixed(1) : studentCount;
-  
-  const text = `**Job Title**: General Educator / Subject Teacher
-**School Name**: Partner School
+**Job Title**: Subject Teacher
+**School Name**: ${tenant?.name ?? ""}
 
 **About the Role**:
-We are experiencing growth in our student population (currently ${studentCount} students) and are looking to expand our teaching team to maintain our optimal student-to-teacher ratio (currently at ${ratio}:1).
+We currently have ${studentCount} active students and a student-to-staff ratio of ${ratio}:1, and are expanding our teaching team.
 
 **Requirements**:
-- Minimum of 2 years teaching experience
-- Bachelor's degree in Education
+- Relevant teaching qualification (TSC registration)
 - Passion for student success
 
 **How to Apply**:
-Send your CV to hr@school.com.`;
-
-  return text;
+[Add the school's application contact here]`;
 }
 
 export async function generateMeetingInvite() {
-  const invite = `**Subject**: Urgent PTA / Staff Meeting
+  await requireTenantId();
+  return `DRAFT - edit before use (nothing has been sent)
 
-**Date**: Next Friday, 2:00 PM
-**Location**: Main Hall / Virtual
+**Subject**: Staff / PTA Meeting on Student Behaviour
+
+**Date**: [choose a date]
+**Location**: [choose a venue]
 
 **Agenda**:
-1. Review of recent incidents and student welfare.
+1. Review of recent disciplinary incidents and student welfare.
 2. Academic progress and intervention strategies.
-3. Open floor for staff concerns.
-
-Please confirm your attendance by Wednesday.`;
-  return invite;
+3. Any other business.`;
 }

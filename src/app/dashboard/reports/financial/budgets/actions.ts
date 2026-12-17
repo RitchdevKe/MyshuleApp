@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 import { revalidatePath } from "next/cache";
 
 export interface DepartmentBudgetItem {
@@ -74,12 +75,15 @@ export async function getBudgetsReportData(filters?: {
   budgetId?: string;
 }): Promise<BudgetsReportData> {
   try {
+    const tenantId = await requireTenantId();
     const [financialYears, budgets, scenarios, approvals, journalExpenses] = await Promise.all([
       prisma.financialYear.findMany({
+        where: { tenantId },
         orderBy: { startDate: "desc" },
       }),
       prisma.budget.findMany({
         where: {
+          tenantId,
           ...(filters?.financialYearId ? { financialYearId: filters.financialYearId } : {}),
           ...(filters?.budgetId ? { id: filters.budgetId } : {}),
         },
@@ -91,17 +95,20 @@ export async function getBudgetsReportData(filters?: {
         orderBy: { createdAt: "desc" },
       }),
       prisma.budgetScenario.findMany({
+        where: { budget: { tenantId } },
         include: {
           budget: true,
         },
         orderBy: { createdAt: "desc" },
       }),
       prisma.budgetApproval.findMany({
+        where: { tenantId },
         orderBy: { createdAt: "desc" },
       }),
       prisma.journalLine.findMany({
         where: {
           account: { accountType: "EXPENSE" },
+          journalEntry: { tenantId, status: "POSTED" },
         },
         include: {
           account: true,

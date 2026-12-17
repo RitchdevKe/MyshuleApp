@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface MaintenanceRecordItem {
   id: string;
@@ -109,7 +110,9 @@ export interface OperationalFilterOptions {
 
 export async function getOperationalFilterOptions(): Promise<OperationalFilterOptions> {
   try {
+    const tenantId = await requireTenantId();
     const branches = await prisma.branch.findMany({
+      where: { tenantId },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     });
@@ -139,7 +142,8 @@ export async function getOperationalReportData(filters?: {
 }): Promise<OperationalData> {
   try {
     // 1. Fetch Maintenance Records
-    const maintenanceWhere: any = {};
+    const tenantId = await requireTenantId();
+    const maintenanceWhere: any = { tenantId };
     if (filters?.maintenanceStatus && filters.maintenanceStatus !== "ALL") {
       maintenanceWhere.status = filters.maintenanceStatus;
     }
@@ -162,8 +166,8 @@ export async function getOperationalReportData(filters?: {
       prisma.vehicle.findMany({
         where:
           filters?.vehicleStatus && filters.vehicleStatus !== "ALL"
-            ? { status: filters.vehicleStatus }
-            : {},
+            ? { tenantId, status: filters.vehicleStatus }
+            : { tenantId },
         include: {
           driver: {
             select: {
@@ -178,6 +182,7 @@ export async function getOperationalReportData(filters?: {
         orderBy: { registrationNumber: "asc" },
       }),
       prisma.transportRoute.findMany({
+        where: { tenantId },
         include: {
           driver: {
             select: {
@@ -196,6 +201,7 @@ export async function getOperationalReportData(filters?: {
         orderBy: { routeName: "asc" },
       }),
       prisma.workOrder.findMany({
+        where: { tenantId },
         include: {
           asset: true,
           facility: true,
@@ -284,7 +290,7 @@ export async function getOperationalReportData(filters?: {
         const matchedVeh = vehicles.find(
           (v) => v.registrationNumber.toLowerCase() === (r.vehiclePlate || "").toLowerCase()
         );
-        const capacity = matchedVeh?.capacity || 45;
+        const capacity = matchedVeh?.capacity ?? 0;
         const tripsCount = r.trips.length;
         const utilizationPercent = capacity > 0 ? Math.min(Math.round((studentCount / capacity) * 100), 100) : 0;
         const isRouteActive = matchedVeh ? matchedVeh.status === "ACTIVE" : true;

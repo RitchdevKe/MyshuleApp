@@ -1,7 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface FeeReportFilters {
   academicYearId?: string;
@@ -80,16 +80,8 @@ export interface FilterOptions {
   }[];
 }
 
-async function getTenantId(): Promise<string | null> {
-  try {
-    const session = await getSession();
-    if (session?.tenantId) return session.tenantId;
-    const firstTenant = await prisma.tenant.findFirst({ select: { id: true } });
-    return firstTenant?.id ?? null;
-  } catch (error) {
-    console.error("Error retrieving tenant ID:", error);
-    return null;
-  }
+async function getTenantId(): Promise<string> {
+  return requireTenantId();
 }
 
 export async function getFeeFilterOptions(): Promise<FilterOptions> {
@@ -98,17 +90,17 @@ export async function getFeeFilterOptions(): Promise<FilterOptions> {
 
     const [years, terms, classes] = await Promise.all([
       prisma.academicYear.findMany({
-        where: tenantId ? { tenantId } : {},
+        where: { tenantId },
         orderBy: { startDate: "desc" },
         select: { id: true, name: true, isActiveYear: true },
       }),
       prisma.academicTerm.findMany({
-        where: tenantId ? { tenantId } : {},
+        where: { tenantId },
         orderBy: { startDate: "desc" },
         select: { id: true, name: true, isActiveTerm: true, academicYearId: true },
       }),
       prisma.class.findMany({
-        where: tenantId ? { tenantId } : {},
+        where: { tenantId },
         orderBy: { name: "asc" },
         select: {
           id: true,
@@ -134,7 +126,7 @@ export async function getFeeReportData(filters?: FeeReportFilters): Promise<FeeR
 
     // 1. Base Class & Stream Maps
     const allClasses = await prisma.class.findMany({
-      where: tenantId ? { tenantId } : {},
+      where: { tenantId },
       include: {
         streams: true,
       },

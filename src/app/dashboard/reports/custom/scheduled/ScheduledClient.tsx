@@ -8,11 +8,9 @@ import { updateReportSchedule, pauseSchedule } from "./actions";
 type Report = { id: string; name: string; config: any; createdAt: Date };
 
 export default function ScheduledClient({ 
-  tenantId, 
   initialScheduledReports, 
   allReports 
 }: { 
-  tenantId: string;
   initialScheduledReports: Report[];
   allReports: Report[];
 }) {
@@ -25,6 +23,8 @@ export default function ScheduledClient({
   const [frequency, setFrequency] = useState("daily");
   const [recipients, setRecipients] = useState("");
   const [format, setFormat] = useState("pdf");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const openNewModal = () => {
     setSelectedReportId("");
@@ -57,7 +57,13 @@ export default function ScheduledClient({
       status: "Active"
     };
 
-    await updateReportSchedule(selectedReportId, tenantId, scheduleData);
+    setError(null);
+    setSaving(true);
+    const res = await updateReportSchedule(selectedReportId, scheduleData).finally(() => setSaving(false));
+    if (!res.success) {
+      setError(res.error || "Could not save the schedule");
+      return;
+    }
     
     // Optimistic update
     const updatedReport = allReports.find(r => r.id === selectedReportId);
@@ -79,7 +85,8 @@ export default function ScheduledClient({
 
   const handleTogglePause = async (reportId: string, currentStatus: string) => {
     const isPaused = currentStatus === "Active"; // if it's active, we want to pause it
-    await pauseSchedule(reportId, tenantId, isPaused);
+    const res = await pauseSchedule(reportId, isPaused);
+    if (!res.success) return;
     
     setScheduledReports(prev => prev.map(r => {
       if (r.id === reportId) {
@@ -113,7 +120,7 @@ export default function ScheduledClient({
           <div className="p-12 text-center text-slate-500">
             <Clock className="w-12 h-12 mx-auto mb-4 text-slate-300" />
             <p className="font-bold">No scheduled reports found.</p>
-            <p className="text-sm mt-1">Create one to get automated report deliveries.</p>
+            <p className="text-sm mt-1">Schedules are recorded only: no email gateway is configured, so reports are not sent automatically.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -278,8 +285,10 @@ export default function ScheduledClient({
                 />
               </div>
 
+              {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+              <p className="text-xs text-slate-500">Recorded only: no email gateway is configured, so recipients will not receive anything automatically.</p>
               <div className="pt-4 flex gap-3 justify-end">
-                <button 
+                <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
                   className="px-4 py-2 rounded-xl text-slate-600 font-bold hover:bg-slate-100 transition-colors"
@@ -290,7 +299,7 @@ export default function ScheduledClient({
                   type="submit"
                   className="bg-primary-900 text-white px-6 py-2 rounded-xl font-bold hover:bg-secondary-500 transition-colors shadow-sm"
                 >
-                  Save Schedule
+                  {saving ? "Saving..." : "Save Schedule"}
                 </button>
               </div>
             </form>

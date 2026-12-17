@@ -1,7 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface OperationalResourcesData {
   facilities: {
@@ -154,11 +154,8 @@ export async function getOperationalResourcesData(
   searchParams?: { [key: string]: string | string[] | undefined }
 ): Promise<OperationalResourcesData> {
   try {
-    const session = await getSession();
-    const tenantId = session?.tenantId || (await prisma.tenant.findFirst())?.id;
-
-    // Build the filter
-    const tenantFilter: any = tenantId ? { tenantId } : {};
+    const tenantId = await requireTenantId();
+    const tenantFilter = { tenantId };
 
     // Example of using global filters if models supported them:
     // const branchId = searchParams?.branchId as string | undefined;

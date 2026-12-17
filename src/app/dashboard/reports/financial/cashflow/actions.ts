@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface MonthlyTrend {
   month: string;
@@ -79,10 +80,11 @@ export async function getFilterOptions(): Promise<FilterOptions> {
   const yearsSet = new Set<number>([currentYear, currentYear - 1, currentYear - 2]);
 
   try {
+    const tenantId = await requireTenantId();
     const [academicYears, payments, purchaseOrders] = await Promise.all([
-      prisma.academicYear.findMany({ select: { startDate: true, endDate: true } }),
-      prisma.payment.findMany({ select: { paymentDate: true }, take: 200 }),
-      prisma.purchaseOrder.findMany({ select: { issueDate: true }, take: 200 })
+      prisma.academicYear.findMany({ where: { tenantId }, select: { startDate: true, endDate: true } }),
+      prisma.payment.findMany({ where: { tenantId }, select: { paymentDate: true }, take: 200 }),
+      prisma.purchaseOrder.findMany({ where: { tenantId }, select: { issueDate: true }, take: 200 })
     ]);
 
     academicYears.forEach(ay => {
@@ -180,9 +182,11 @@ export async function getCashflowReportData(params?: {
   const transactions: CashflowTransaction[] = [];
 
   try {
+    const tenantId = await requireTenantId();
     // 1. Inflows: Student/Fee Payments
     const payments = await prisma.payment.findMany({
       where: {
+        tenantId,
         paymentDate: { gte: startDate, lte: endDate },
         status: { notIn: ["FAILED", "REVERSED"] }
       },
@@ -220,6 +224,7 @@ export async function getCashflowReportData(params?: {
     // 2. Inflows & Outflows: Bank Transactions
     const bankTx = await prisma.bankTransaction.findMany({
       where: {
+        bankAccount: { tenantId },
         date: { gte: startDate, lte: endDate }
       },
       include: {
@@ -269,6 +274,7 @@ export async function getCashflowReportData(params?: {
     // 3. Inflows & Outflows: Petty Cash Transactions
     const pettyTx = await prisma.pettyCashTransaction.findMany({
       where: {
+        account: { tenantId },
         date: { gte: startDate, lte: endDate }
       },
       include: {
@@ -318,6 +324,7 @@ export async function getCashflowReportData(params?: {
     // 4. Outflows: Purchase Orders
     const purchaseOrders = await prisma.purchaseOrder.findMany({
       where: {
+        tenantId,
         issueDate: { gte: startDate, lte: endDate }
       },
       include: {
@@ -350,6 +357,7 @@ export async function getCashflowReportData(params?: {
     // 5. Outflows: Staff Payroll Payslips
     const payslips = await prisma.payslip.findMany({
       where: {
+        tenantId,
         createdAt: { gte: startDate, lte: endDate }
       },
       include: {
@@ -384,6 +392,7 @@ export async function getCashflowReportData(params?: {
     // 6. Outflows: Refunds
     const refunds = await prisma.refund.findMany({
       where: {
+        tenantId,
         refundDate: { gte: startDate, lte: endDate }
       },
       include: {
@@ -416,6 +425,7 @@ export async function getCashflowReportData(params?: {
     // 7. Outflows: Fuel Records
     const fuelRecords = await prisma.fuelRecord.findMany({
       where: {
+        tenantId,
         date: { gte: startDate, lte: endDate }
       },
       include: {
@@ -448,6 +458,7 @@ export async function getCashflowReportData(params?: {
     // 8. Outflows: Maintenance Records
     const maintenanceRecords = await prisma.maintenanceRecord.findMany({
       where: {
+        tenantId,
         date: { gte: startDate, lte: endDate }
       },
       include: {
@@ -482,6 +493,7 @@ export async function getCashflowReportData(params?: {
       where: {
         account: { accountType: "EXPENSE" },
         journalEntry: {
+          tenantId,
           status: "POSTED",
           entryDate: { gte: startDate, lte: endDate }
         }

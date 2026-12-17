@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 import { revalidatePath } from "next/cache";
 
 export interface DebtorRecord {
@@ -50,18 +51,14 @@ export interface ReceivablesReportData {
 
 export async function getReceivablesReport(): Promise<ReceivablesReportData> {
   try {
-    const tenant = await prisma.tenant.findFirst({
-      select: { id: true, name: true },
-    });
-
-    const tenantId = tenant?.id;
+    const tenantId = await requireTenantId();
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true } });
 
     const invoices = await prisma.invoice.findMany({
       where: {
-        ...(tenantId ? { tenantId } : {}),
-        status: {
-          in: ["UNPAID", "PARTIALLY_PAID"],
-        },
+        tenantId,
+        status: { in: ["UNPAID", "PARTIALLY_PAID"] },
+        balanceDue: { gt: 0 },
       },
       include: {
         student: {
@@ -160,7 +157,7 @@ export async function getReceivablesReport(): Promise<ReceivablesReportData> {
       const parentName = parent
         ? `${parent.firstName} ${parent.lastName}`
         : "Parent/Guardian";
-      const parentPhone = parent?.phonePrimary || parent?.phoneSecondary || "+254 700 000 000";
+      const parentPhone = parent?.phonePrimary || parent?.phoneSecondary || "No phone on file";
       const parentRelationship = studentParent?.relationship
         ? studentParent.relationship.charAt(0) + studentParent.relationship.slice(1).toLowerCase()
         : "Parent";
@@ -241,9 +238,7 @@ export async function sendBulkReminders(targetAgingCategory?: string) {
 
     const count = debtorsToRemind.length;
 
-    // Simulate sending notifications
-    console.log(`[Receivables] Dispatched bulk payment reminders to ${count} debtor(s).`);
-
+    
     revalidatePath("/dashboard/reports/financial/receivables");
 
     return {
@@ -251,7 +246,7 @@ export async function sendBulkReminders(targetAgingCategory?: string) {
       count,
       message:
         count > 0
-          ? `Dispatched bulk reminders to ${count} parent${count === 1 ? "" : "s"} via SMS and Email successfully.`
+          ? `${count} reminder${count === 1 ? "" : "s"} prepared, but NOT sent: no SMS/email gateway is configured.`
           : "No overdue accounts matching the criteria to send reminders to.",
     };
   } catch (error) {
@@ -266,13 +261,12 @@ export async function sendBulkReminders(targetAgingCategory?: string) {
 
 export async function sendIndividualReminder(debtorId: string, studentName: string) {
   try {
-    console.log(`[Receivables] Sent reminder for invoice ${debtorId} (Student: ${studentName})`);
-    
+        
     revalidatePath("/dashboard/reports/financial/receivables");
 
     return {
       success: true,
-      message: `Payment reminder sent successfully to the parent of ${studentName}.`,
+      message: `Reminder for the parent of ${studentName} NOT sent: no SMS/email gateway is configured.`,
     };
   } catch (error) {
     console.error("Error sending individual reminder:", error);

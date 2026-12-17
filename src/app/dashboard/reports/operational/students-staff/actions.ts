@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface BranchOption {
   id: string;
@@ -128,7 +129,9 @@ export interface StudentsStaffReportData {
 
 export async function getStudentsStaffFilterOptions(): Promise<StudentsStaffFilterOptions> {
   try {
+    const tenantId = await requireTenantId();
     const branches = await prisma.branch.findMany({
+      where: { tenantId },
       select: {
         id: true,
         name: true,
@@ -168,7 +171,8 @@ export async function getStudentsStaffReportData(filters?: {
 
   try {
     // 1. Prepare Where Clauses
-    const studentWhere: any = {};
+    const tenantId = await requireTenantId();
+    const studentWhere: any = { tenantId };
     if (branchId) {
       studentWhere.enrollments = {
         some: {
@@ -182,7 +186,7 @@ export async function getStudentsStaffReportData(filters?: {
       studentWhere.status = statusFilter;
     }
 
-    const staffWhere: any = {};
+    const staffWhere: any = { tenantId };
     if (branchId) {
       staffWhere.OR = [
         { user: { tenantUsers: { some: { branchId } } } },
@@ -191,7 +195,7 @@ export async function getStudentsStaffReportData(filters?: {
       ];
     }
 
-    const classWhere: any = {};
+    const classWhere: any = { tenantId };
     if (branchId) {
       classWhere.branchId = branchId;
     }
@@ -677,7 +681,7 @@ export async function getStudentsStaffReportData(filters?: {
             ? `${st.classTeacher.firstName} ${st.classTeacher.lastName}`
             : "Unassigned",
           enrolled: st._count?.enrollments || 0,
-          capacity: st.capacity || 35,
+          capacity: st.capacity ?? 0,
         })),
       };
     });

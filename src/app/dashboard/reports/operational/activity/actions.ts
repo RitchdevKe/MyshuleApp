@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export type ActivityType = "COMMUNICATION" | "AUDIT" | "ANNOUNCEMENT" | "SYSTEM";
 export type ActivityChannel = "SMS" | "EMAIL" | "PUSH_NOTIFICATION" | "SYSTEM" | "ANNOUNCEMENT";
@@ -61,8 +62,10 @@ function formatUserName(user: any): string {
 
 export async function getActivityReportData(): Promise<ActivityReportData> {
   try {
+    const tenantId = await requireTenantId();
     const [communicationLogs, auditLogs, announcements] = await Promise.all([
       prisma.communicationLog.findMany({
+        where: { tenantId },
         include: {
           recipientUser: {
             include: {
@@ -77,6 +80,7 @@ export async function getActivityReportData(): Promise<ActivityReportData> {
       }).catch(() => []),
 
       prisma.auditLog.findMany({
+        where: { tenantId },
         include: {
           user: {
             include: {
@@ -91,6 +95,7 @@ export async function getActivityReportData(): Promise<ActivityReportData> {
       }).catch(() => []),
 
       prisma.announcement.findMany({
+        where: { tenantId },
         include: {
           createdBy: {
             include: {

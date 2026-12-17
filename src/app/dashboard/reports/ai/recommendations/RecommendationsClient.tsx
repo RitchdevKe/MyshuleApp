@@ -40,10 +40,10 @@ export default function RecommendationsClient({
         dialogRef.current?.showModal();
       } else if (rec.type === "TRANSPORT") {
         setModalContent({
-          title: "Proposed Transport Routes",
+          title: "Transport route breakdown",
           content: (
             <div className="space-y-4">
-              <p className="text-sm text-slate-300">Based on the data, here is the route breakdown:</p>
+              <p className="text-sm text-slate-300">Students assigned per route (from this school's transport records):</p>
               <ul className="list-disc pl-5 text-sm text-slate-300">
                 {rec.overloadedRoutes?.map((route, i) => (
                   <li key={i}>
@@ -73,13 +73,13 @@ export default function RecommendationsClient({
           <div key={rec.id} className="bg-slate-900/50 backdrop-blur-xl border border-slate-800 rounded-3xl p-6 flex flex-col h-full shadow-lg">
             <h3 className="text-lg font-semibold text-white mb-2">{rec.title}</h3>
             <p className="text-slate-400 text-sm flex-grow mb-6">{rec.description}</p>
-            <button
+            {rec.actionLabel && <button
               onClick={() => handleAction(rec)}
               disabled={loading}
               className="bg-primary-600 hover:bg-primary-500 text-white font-medium py-2 px-4 rounded-xl transition-colors disabled:opacity-50 mt-auto"
             >
               {loading ? "Generating..." : rec.actionLabel}
-            </button>
+            </button>}
           </div>
         ))}
         {initialRecommendations.length === 0 && (

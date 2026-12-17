@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export interface OperationalOverviewMetrics {
   totalStudents: number;
@@ -110,10 +111,9 @@ export async function getOperationalOverviewData(
   filters?: OperationalFilters
 ): Promise<OperationalOverviewData> {
   try {
-    const tenant = await prisma.tenant.findFirst({ select: { id: true, name: true } });
-    const tenantId = tenant?.id;
-
-    const branchFilter = filters?.branchId && filters.branchId !== "all" ? { branchId: filters.branchId } : {};
+    const tenantId = await requireTenantId();
+    // Most operational models have no branchId column, so figures are always school-wide.
+    const branchFilter = {};
 
 
 
@@ -142,31 +142,32 @@ export async function getOperationalOverviewData(
       disciplinaryIncidents,
     ] = await Promise.all([
       prisma.branch.findMany({
+        where: { tenantId },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
       }),
       prisma.student.count({
         where: {
-          ...(tenantId ? { tenantId } : {}),
+          tenantId,
           ...branchFilter,
           status: "ACTIVE",
         },
       }),
       prisma.student.count({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
       }),
       prisma.staff.count({
         where: {
-          ...(tenantId ? { tenantId } : {}),
+          tenantId,
           ...branchFilter,
           status: "ACTIVE",
         },
       }),
       prisma.staff.count({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
       }),
       prisma.facility.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           assets: { select: { id: true, name: true, condition: true, status: true } },
           workOrders: { select: { id: true, status: true } },
@@ -174,7 +175,7 @@ export async function getOperationalOverviewData(
         orderBy: { createdAt: "desc" },
       }),
       prisma.asset.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         select: {
           id: true,
           name: true,
@@ -187,7 +188,7 @@ export async function getOperationalOverviewData(
         orderBy: { createdAt: "desc" },
       }),
       prisma.maintenanceRecord.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           asset: {
             include: {
@@ -199,7 +200,7 @@ export async function getOperationalOverviewData(
         take: 12,
       }),
       prisma.workOrder.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           facility: true,
           asset: true,
@@ -208,7 +209,7 @@ export async function getOperationalOverviewData(
         take: 12,
       }),
       prisma.auditLog.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           user: {
             select: {
@@ -227,7 +228,7 @@ export async function getOperationalOverviewData(
         take: 15,
       }),
       prisma.attendanceRegister.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           records: true,
         },
@@ -236,7 +237,7 @@ export async function getOperationalOverviewData(
       }),
       prisma.invoice.findMany({
         where: {
-          ...(tenantId ? { tenantId } : {}),
+          tenantId,
           ...branchFilter,
           status: { not: "CANCELLED" },
         },
@@ -251,7 +252,7 @@ export async function getOperationalOverviewData(
       }),
       prisma.payment.findMany({
         where: {
-          ...(tenantId ? { tenantId } : {}),
+          tenantId,
           ...branchFilter,
           status: { notIn: ["FAILED", "REVERSED"] },
         },
@@ -266,7 +267,7 @@ export async function getOperationalOverviewData(
         take: 100,
       }),
       prisma.hostel.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           rooms: true,
           allocations: {
@@ -275,7 +276,7 @@ export async function getOperationalOverviewData(
         },
       }),
       prisma.libraryBook.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         select: {
           id: true,
           title: true,
@@ -284,7 +285,7 @@ export async function getOperationalOverviewData(
         },
       }),
       prisma.libraryCirculation.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         select: {
           id: true,
           status: true,
@@ -293,13 +294,13 @@ export async function getOperationalOverviewData(
       }),
       prisma.libraryMember.count({
         where: {
-          ...(tenantId ? { tenantId } : {}),
+          tenantId,
           ...branchFilter,
           status: "ACTIVE",
         },
       }),
       prisma.vehicle.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         select: {
           id: true,
           registrationNumber: true,
@@ -310,7 +311,7 @@ export async function getOperationalOverviewData(
         },
       }),
       prisma.transportRoute.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           assignments: true,
           driver: {
@@ -322,7 +323,7 @@ export async function getOperationalOverviewData(
         },
       }),
       prisma.disciplinaryIncident.findMany({
-        where: { ...(tenantId ? { tenantId } : {}), ...branchFilter },
+        where: { tenantId, ...branchFilter },
         include: {
           student: {
             select: {
@@ -490,9 +491,9 @@ export async function getOperationalOverviewData(
     // 1. Facilities
     if (facilities.length > 0) {
       facilities.slice(0, 3).forEach((f) => {
-        const cap = f.capacity || 40;
+        const cap = f.capacity || 0;
         const assetCount = f.assets.length;
-        const pct = Math.min(Math.round(((assetCount > 0 ? assetCount : 28) / (cap > 0 ? cap : 35)) * 100), 98);
+        const pct = cap > 0 ? Math.min(Math.round((assetCount / cap) * 100), 100) : 0;
         const status = pct > 90 ? "critical" : pct > 75 ? "warning" : "optimal";
         const statusColor = pct > 90 ? "rose" : pct > 75 ? "amber" : "emerald";
 
@@ -504,7 +505,7 @@ export async function getOperationalOverviewData(
           sublabel: `Capacity: ${cap} • Type: ${f.type || "Facility"}`,
           percentage: pct,
           capacity: cap,
-          used: Math.round((pct / 100) * cap),
+          used: assetCount,
           status,
           statusColor,
         });
@@ -515,8 +516,9 @@ export async function getOperationalOverviewData(
     if (transportRoutes.length > 0) {
       transportRoutes.slice(0, 2).forEach((r) => {
         const studentCount = r.assignments.length;
-        const vehicleCap = 45;
-        const pct = Math.min(Math.round(((studentCount > 0 ? studentCount : 38) / vehicleCap) * 100), 96);
+        const plate = (r as any).vehiclePlate ? String((r as any).vehiclePlate).replace(/\s+/g, "").toUpperCase() : "";
+        const vehicleCap = vehicles.find((v) => v.registrationNumber.replace(/\s+/g, "").toUpperCase() === plate)?.capacity ?? 0;
+        const pct = vehicleCap > 0 ? Math.min(Math.round((studentCount / vehicleCap) * 100), 100) : 0;
         const status = pct > 90 ? "critical" : pct > 75 ? "warning" : "optimal";
         const statusColor = pct > 90 ? "rose" : pct > 75 ? "amber" : "emerald";
 
@@ -528,7 +530,7 @@ export async function getOperationalOverviewData(
           sublabel: `Route: ${r.routeName} • Driver: ${r.driver ? `${r.driver.firstName} ${r.driver.lastName}` : "Assigned"}`,
           percentage: pct,
           capacity: vehicleCap,
-          used: studentCount || Math.round((pct / 100) * vehicleCap),
+          used: studentCount,
           status,
           statusColor,
         });
@@ -538,9 +540,9 @@ export async function getOperationalOverviewData(
     // 3. Hostels
     if (hostels.length > 0) {
       hostels.slice(0, 2).forEach((h) => {
-        const cap = h.capacity || 80;
+        const cap = h.capacity || h.rooms.reduce((s: number, rm: any) => s + (rm.capacity || 0), 0);
         const occ = h.allocations.length;
-        const pct = Math.min(Math.round(((occ > 0 ? occ : 74) / (cap > 0 ? cap : 80)) * 100), 95);
+        const pct = cap > 0 ? Math.min(Math.round((occ / cap) * 100), 100) : 0;
         const status = pct > 90 ? "critical" : pct > 75 ? "warning" : "optimal";
         const statusColor = pct > 90 ? "rose" : pct > 75 ? "amber" : "emerald";
 
@@ -552,7 +554,7 @@ export async function getOperationalOverviewData(
           sublabel: `Capacity: ${cap} Beds • Type: ${h.type || "Hostel"}`,
           percentage: pct,
           capacity: cap,
-          used: occ || Math.round((pct / 100) * cap),
+          used: occ,
           status,
           statusColor,
         });

@@ -1,90 +1,63 @@
 "use server";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
+import { registerWhere, studentWhere, type AcademicFilter } from "../_lib/scope";
+import { studentClassMap } from "../_lib/classmap";
 
-export async function getAttendanceReportData() {
-  const [allRecords, totalStudents] = await Promise.all([
+const isPresent = (s: string) => s === "PRESENT" || s === "LATE";
+
+export async function getAttendanceReportData(f: AcademicFilter = {}) {
+  const tenantId = await requireTenantId();
+  const [records, classMap] = await Promise.all([
     prisma.attendanceRecord.findMany({
-      include: {
-        student: {
-          include: {
-            enrollments: {
-              include: {
-                class: true
-              }
-            }
-          }
-        },
-        register: true
-      }
+      where: { register: registerWhere(tenantId, f), student: studentWhere(tenantId, f, false) },
+      select: {
+        status: true, studentId: true,
+        student: { select: { firstName: true, lastName: true, admissionNumber: true } },
+        register: { select: { date: true } },
+      },
     }),
-    prisma.student.count({ where: { status: "ACTIVE" } })
+    studentClassMap(tenantId, f),
   ]);
 
-  // Today's rate
-  const today = new Date();
-  today.setHours(0,0,0,0);
-  
-  const todayRecords = allRecords.filter(r => {
-    const d = new Date(r.register.date);
-    d.setHours(0,0,0,0);
-    return d.getTime() === today.getTime();
-  });
-  
-  const todayPresent = todayRecords.filter(r => r.status === "PRESENT" || r.status === "LATE").length;
-  const todayRate = todayRecords.length > 0 ? (todayPresent / todayRecords.length) * 100 : 0;
+  // Today (Africa/Nairobi calendar day)
+  const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Africa/Nairobi" });
+  const today = day(new Date());
+  const todayRecs = records.filter(r => day(r.register.date) === today);
+  const todayRate = todayRecs.length ? (todayRecs.filter(r => isPresent(r.status)).length / todayRecs.length) * 100 : null;
 
-  // Grade Breakdown
-  const gradeStats: Record<string, { total: number, present: number }> = {};
-  
-  allRecords.forEach(r => {
-    // Find the student's current class name
-    const enrollment = r.student.enrollments?.[0]; // rough estimation
-    const className = enrollment?.class?.name || "Unassigned";
-    
-    if (!gradeStats[className]) {
-      gradeStats[className] = { total: 0, present: 0 };
-    }
-    
-    gradeStats[className].total++;
-    if (r.status === "PRESENT" || r.status === "LATE") {
-      gradeStats[className].present++;
-    }
-  });
+  const overallPresent = records.filter(r => isPresent(r.status)).length;
+  const overallRate = records.length ? (overallPresent / records.length) * 100 : null;
 
-  const gradeRates = Object.entries(gradeStats).map(([grade, stats]) => {
-    return {
-      grade,
-      rate: stats.total > 0 ? (stats.present / stats.total) * 100 : 0,
-      trend: 0 // Mock trend since we don't have historical comparison logic handy
-    };
-  });
+  const byClass: Record<string, { total: number; present: number }> = {};
+  const byStudent: Record<string, { name: string; admNo: string; className: string; total: number; present: number }> = {};
+  for (const r of records) {
+    const className = classMap.get(r.studentId)?.className ?? "Unassigned";
+    (byClass[className] ??= { total: 0, present: 0 }).total++;
+    const s = (byStudent[r.studentId] ??= {
+      name: `${r.student.firstName} ${r.student.lastName}`, admNo: r.student.admissionNumber, className, total: 0, present: 0,
+    });
+    s.total++;
+    if (isPresent(r.status)) { byClass[className].present++; s.present++; }
+  }
 
-  // Chronic Absenteeism (< 80%)
-  const studentStats: Record<string, { total: number, present: number }> = {};
-  allRecords.forEach(r => {
-    if (!studentStats[r.studentId]) {
-      studentStats[r.studentId] = { total: 0, present: 0 };
-    }
-    studentStats[r.studentId].total++;
-    if (r.status === "PRESENT" || r.status === "LATE") {
-      studentStats[r.studentId].present++;
-    }
-  });
+  const gradeRates = Object.entries(byClass)
+    .map(([grade, s]) => ({ grade, records: s.total, rate: ((s.present / s.total) * 100).toFixed(1) }))
+    .sort((a, b) => a.grade.localeCompare(b.grade));
 
-  let chronicCount = 0;
-  Object.values(studentStats).forEach(s => {
-    const rate = (s.present / s.total) * 100;
-    if (rate < 80) chronicCount++;
-  });
+  const chronic = Object.values(byStudent)
+    .map(s => ({ ...s, rate: (s.present / s.total) * 100 }))
+    .filter(s => s.rate < 80)
+    .sort((a, b) => a.rate - b.rate)
+    .map(s => ({ ...s, rate: s.rate.toFixed(1) }));
 
   return {
-    todayRate: todayRate.toFixed(1),
-    gradeRates: gradeRates.map(g => ({ ...g, rate: g.rate.toFixed(1) })),
-    chronicCount
+    todayRate: todayRate == null ? null : todayRate.toFixed(1),
+    overallRate: overallRate == null ? null : overallRate.toFixed(1),
+    recordCount: records.length,
+    studentCount: Object.keys(byStudent).length,
+    gradeRates,
+    chronic,
+    chronicCount: chronic.length,
   };
-}
-
-export async function sendParentAlertsAction() {
-  console.log("Sending SMS alerts to parents...");
-  return { success: true, message: "Alerts sent" };
 }

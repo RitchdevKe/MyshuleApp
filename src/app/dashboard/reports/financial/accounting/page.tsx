@@ -5,7 +5,7 @@ import AccountingReportsClient from "./AccountingReportsClient";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Accounting Reports | Green Valley Academy",
+  title: "Accounting Reports",
   description: "General Ledger, Chart of Accounts, and double-entry financial statements",
 };
 

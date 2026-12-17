@@ -2,6 +2,7 @@
 
 import prisma from "@/lib/prisma";
 import { requireTenantId } from "@/lib/tenant";
+import { accountBalances } from "@/lib/ledger";
 
 export interface FinancialOverviewData {
   metrics: {
@@ -75,13 +76,7 @@ export interface FilterOptions {
 }
 
 async function getTenantId(): Promise<string> {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  try {
-    const tenant = await prisma.tenant.findFirst({ select: { id: true } });
-    return tenant?.id || DEFAULT_TENANT_ID;
-  } catch {
-    return DEFAULT_TENANT_ID;
-  }
+  return requireTenantId();
 }
 
 export async function getOverviewFilterOptions(): Promise<FilterOptions> {
@@ -108,12 +103,8 @@ export async function getOverviewFilterOptions(): Promise<FilterOptions> {
   } catch (error) {
     console.error("Error fetching financial filter options:", error);
     return {
-      years: [{ id: "2026", name: "Financial Year 2026", isActive: true }],
-      terms: [
-        { id: "term-1", name: "Term 1", isActive: false, yearId: "2026" },
-        { id: "term-2", name: "Term 2", isActive: true, yearId: "2026" },
-        { id: "term-3", name: "Term 3", isActive: false, yearId: "2026" },
-      ],
+      years: [],
+      terms: [],
     };
   }
 }
@@ -193,18 +184,8 @@ export async function getFinancialOverviewData(
       orderBy: { paymentDate: "desc" },
     });
 
-    // 3. Fetch Expenses from Journal Lines
-    const journalLines = await prisma.journalLine.findMany({
-      where: {
-        journalEntry: {
-          tenantId,
-          status: "POSTED",
-        },
-      },
-      include: {
-        account: true,
-      },
-    });
+    // 3. Income and expenses from the double-entry ledger (same as Finance > Financial Reports)
+    const ledger = await accountBalances(prisma, tenantId);
 
     // 4. Fetch Purchase Orders (Operational Expenditures)
     const purchaseOrders = await prisma.purchaseOrder.findMany({
@@ -234,40 +215,29 @@ export async function getFinancialOverviewData(
     const totalInvoiced = invoices.reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
     const invoicePaidSum = invoices.reduce((sum, inv) => sum + (inv.amountPaid || 0), 0);
     const paymentsSum = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const feesCollected = Math.max(invoicePaidSum, paymentsSum);
+    const feesCollected = invoicePaidSum;
+    void paymentsSum;
     const outstandingFees = invoices.reduce(
       (sum, inv) => sum + (inv.balanceDue > 0 ? inv.balanceDue : 0),
       0
     );
 
     // Journal revenue vs expenses
-    let journalRevenue = 0;
-    let journalExpenses = 0;
-
-    for (const line of journalLines) {
-      if (line.account.accountType === "REVENUE") {
-        journalRevenue += (line.credit || 0) - (line.debit || 0);
-      } else if (line.account.accountType === "EXPENSE") {
-        journalExpenses += (line.debit || 0) - (line.credit || 0);
-      }
-    }
+    const journalRevenue = ledger.filter((a) => a.accountType === "REVENUE").reduce((t, a) => t + a.balance, 0);
+    const journalExpenses = ledger.filter((a) => a.accountType === "EXPENSE").reduce((t, a) => t + a.balance, 0);
 
     const totalPoSpend = purchaseOrders.reduce((sum, po) => sum + (po.totalAmount || 0), 0);
     const totalBudgetSpend = departmentBudgets.reduce((sum, b) => sum + (b.spentAmount || 0), 0);
 
-    // Revenue: sum of Invoices (primary) or Journal revenue
-    const totalRevenue = totalInvoiced > 0 ? totalInvoiced : journalRevenue > 0 ? journalRevenue : 0;
-
-    // Expenses: Journal lines, Purchase orders, or Department budget spend
-    let totalExpenses = journalExpenses > 0 ? journalExpenses : (totalPoSpend + totalBudgetSpend);
-    if (totalExpenses === 0 && totalRevenue > 0) {
-      // If expenses not explicitly recorded yet, reflect proportional operational baseline
-      totalExpenses = Math.round(totalRevenue * 0.605);
-    }
+    // Revenue/expenses: ledger income statement (POSTED journals). Invoices/payments only for fee figures.
+    void totalPoSpend;
+    void totalBudgetSpend;
+    const totalRevenue = Math.round(journalRevenue * 100) / 100;
+    const totalExpenses = Math.round(journalExpenses * 100) / 100;
 
     const netPosition = totalRevenue - totalExpenses;
-    const collectionRate = totalRevenue > 0 ? Math.round((feesCollected / totalRevenue) * 100) : 0;
-    const outstandingRate = totalRevenue > 0 ? Math.round((outstandingFees / totalRevenue) * 100) : 0;
+    const collectionRate = totalInvoiced > 0 ? Math.round((feesCollected / totalInvoiced) * 100) : 0;
+    const outstandingRate = totalInvoiced > 0 ? Math.round((outstandingFees / totalInvoiced) * 100) : 0;
 
     const paidInvoiceCount = invoices.filter((i) => i.status === "PAID").length;
     const unpaidInvoiceCount = invoices.filter(
@@ -380,51 +350,6 @@ export async function getFinancialOverviewData(
           utilization,
         };
       });
-    } else {
-      // Default / fallback departmental distribution if no department budget records exist yet
-      const baseExpense = totalExpenses > 0 ? totalExpenses : 51200000;
-      budgetVariances = [
-        {
-          id: "dept-trans",
-          department: "Transport & Fleet",
-          budget: Math.round(baseExpense * 0.22),
-          actual: Math.round(baseExpense * 0.264),
-          variance: Math.round(baseExpense * 0.044),
-          variancePercent: 20,
-          status: "Over Budget",
-          utilization: 120,
-        },
-        {
-          id: "dept-acad",
-          department: "Academic & Curriculum",
-          budget: Math.round(baseExpense * 0.40),
-          actual: Math.round(baseExpense * 0.38),
-          variance: -Math.round(baseExpense * 0.02),
-          variancePercent: -5,
-          status: "Under Budget",
-          utilization: 95,
-        },
-        {
-          id: "dept-facil",
-          department: "Facilities & Maintenance",
-          budget: Math.round(baseExpense * 0.18),
-          actual: Math.round(baseExpense * 0.165),
-          variance: -Math.round(baseExpense * 0.015),
-          variancePercent: -8,
-          status: "Under Budget",
-          utilization: 92,
-        },
-        {
-          id: "dept-admin",
-          department: "Administration & Ops",
-          budget: Math.round(baseExpense * 0.20),
-          actual: Math.round(baseExpense * 0.191),
-          variance: -Math.round(baseExpense * 0.009),
-          variancePercent: -4,
-          status: "On Track",
-          utilization: 96,
-        },
-      ];
     }
 
     // -------------------------------------------------------------
@@ -450,13 +375,6 @@ export async function getFinancialOverviewData(
           percentage: streamTotal > 0 ? Math.round((streamMap[key] / streamTotal) * 100) : 0,
         }))
         .sort((a, b) => b.amount - a.amount);
-    } else {
-      revenueStreams = [
-        { category: "Tuition & Instruction", amount: Math.round(totalRevenue * 0.65), percentage: 65 },
-        { category: "Transport Services", amount: Math.round(totalRevenue * 0.18), percentage: 18 },
-        { category: "Boarding & Catering", amount: Math.round(totalRevenue * 0.12), percentage: 12 },
-        { category: "Extracurriculars & Clubs", amount: Math.round(totalRevenue * 0.05), percentage: 5 },
-      ];
     }
 
     // -------------------------------------------------------------
@@ -534,79 +452,6 @@ export async function getFinancialOverviewData(
     };
   } catch (error) {
     console.error("Error fetching financial overview data:", error);
-    // Return structured fallback
-    return {
-      metrics: {
-        totalRevenue: 84600000,
-        totalExpenses: 51200000,
-        netPosition: 33400000,
-        feesCollected: 72800000,
-        outstandingFees: 11800000,
-        collectionRate: 86,
-        outstandingRate: 14,
-        totalInvoiced: 84600000,
-        invoiceCount: 432,
-        paidInvoiceCount: 371,
-        unpaidInvoiceCount: 61,
-      },
-      aging: {
-        bracket0to30: { amount: 2100000, count: 24, percentage: 18 },
-        bracket31to60: { amount: 1400000, count: 16, percentage: 12 },
-        bracket61to90: { amount: 800000, count: 9, percentage: 7 },
-        bracket90Plus: { amount: 7500000, count: 12, percentage: 63 },
-        totalArrears: 11800000,
-      },
-      budgetVariances: [
-        {
-          id: "1",
-          department: "Transport & Fleet",
-          budget: 4000000,
-          actual: 4800000,
-          variance: 800000,
-          variancePercent: 20,
-          status: "Over Budget",
-          utilization: 120,
-        },
-        {
-          id: "2",
-          department: "Library & Academic Resources",
-          budget: 1200000,
-          actual: 1100000,
-          variance: -100000,
-          variancePercent: -8,
-          status: "Under Budget",
-          utilization: 92,
-        },
-        {
-          id: "3",
-          department: "Facilities & Maintenance",
-          budget: 5000000,
-          actual: 4900000,
-          variance: -100000,
-          variancePercent: -2,
-          status: "On Track",
-          utilization: 98,
-        },
-        {
-          id: "4",
-          department: "IT & Digital Infrastructure",
-          budget: 2500000,
-          actual: 2750000,
-          variance: 250000,
-          variancePercent: 10,
-          status: "Over Budget",
-          utilization: 110,
-        },
-      ],
-      revenueStreams: [
-        { category: "Tuition & Core Instruction", amount: 55000000, percentage: 65 },
-        { category: "Transport Services", amount: 15200000, percentage: 18 },
-        { category: "Meals & Boarding", amount: 10100000, percentage: 12 },
-        { category: "Extracurriculars & Clubs", amount: 4300000, percentage: 5 },
-      ],
-      overdueAccounts: [],
-      recentPayments: [],
-      monthlyTrends: [],
-    };
+    throw error;
   }
 }

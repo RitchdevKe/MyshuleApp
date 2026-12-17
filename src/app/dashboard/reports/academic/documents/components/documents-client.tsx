@@ -3,30 +3,41 @@
 import React, { useState, useTransition } from "react";
 import { FileText, Printer, CheckCircle, Clock, Download, Settings, Loader2 } from "lucide-react";
 import { generateDocumentBatch } from "../actions";
-import { DocumentTemplate, StudentDocument, Student } from "@prisma/client";
+import { DocumentTemplate, StudentDocument } from "@prisma/client";
+import { useRouter } from "next/navigation";
 
 type DocumentWithStudent = StudentDocument & {
-  student: { firstName: string; lastName: string };
+  student: { firstName: string; lastName: string; admissionNumber: string };
 };
 
 interface DocumentsClientProps {
   templates: DocumentTemplate[];
   recentDocuments: DocumentWithStudent[];
+  classId: string;
+  termId: string;
 }
 
-export default function DocumentsClient({ templates, recentDocuments }: DocumentsClientProps) {
+export default function DocumentsClient({ templates, recentDocuments, classId, termId }: DocumentsClientProps) {
+  const router = useRouter();
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
   const [generatingId, setGeneratingId] = useState<string | null>(null);
 
-  const handleGenerate = (templateId: string, templateName: string, documentType: string) => {
+  const handleGenerate = (templateId: string) => {
     setGeneratingId(templateId);
+    setMessage(null);
     startTransition(async () => {
       try {
-        await generateDocumentBatch(templateId, templateName, documentType);
-        alert(`Successfully generated batch for ${templateName}`);
+        const res = await generateDocumentBatch(templateId, classId, termId);
+        if (res.success) {
+          setMessage({ ok: true, text: `Generated ${res.count} documents: ${res.title}` });
+          router.refresh();
+        } else {
+          setMessage({ ok: false, text: res.error ?? "Could not generate documents." });
+        }
       } catch (error) {
         console.error(error);
-        alert("Failed to generate batch. Ensure there is at least one student in the system.");
+        setMessage({ ok: false, text: "Failed to generate documents." });
       } finally {
         setGeneratingId(null);
       }
@@ -54,6 +65,10 @@ export default function DocumentsClient({ templates, recentDocuments }: Document
         </div>
       </div>
 
+      <p className="text-xs text-slate-500 print:hidden">Pick a class and term in the Global Filter above, then generate. Each document opens a printable page built from the student&apos;s recorded results and attendance.</p>
+      {message && (
+        <div role="status" className={`text-sm font-bold px-4 py-2 rounded-xl border ${message.ok ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-rose-50 text-rose-700 border-rose-200"}`}>{message.text}</div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
         {templates.map((template) => {
           let Icon = FileText;
@@ -83,7 +98,7 @@ export default function DocumentsClient({ templates, recentDocuments }: Document
               <h3 className="font-black text-slate-800">{template.name}</h3>
               <p className="text-xs text-slate-500 mt-1 mb-4">Generate {template.type.replace('_', ' ').toLowerCase()}s.</p>
               <button 
-                onClick={() => handleGenerate(template.id, template.name, template.type)}
+                onClick={() => handleGenerate(template.id)}
                 disabled={isPending}
                 className={`text-xs flex items-center justify-center gap-2 font-bold uppercase tracking-wider bg-white border px-4 py-2 rounded-lg group-hover:shadow-sm transition-all w-full ${btnClass} disabled:opacity-50`}
               >
@@ -94,7 +109,7 @@ export default function DocumentsClient({ templates, recentDocuments }: Document
         })}
         {templates.length === 0 && (
           <div className="col-span-3 text-center p-8 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-            <p className="text-slate-500">No document templates found in the database. Add templates to see options here.</p>
+            <p className="text-slate-500">No document templates for this school yet. Add them in Settings &gt; Academic &gt; Documents.</p>
           </div>
         )}
       </div>
@@ -130,11 +145,11 @@ export default function DocumentsClient({ templates, recentDocuments }: Document
                     {doc.documentType.replace('_', ' ')}
                   </td>
                   <td className="p-4 text-center text-sm font-black text-slate-700">
-                    {doc.student.firstName} {doc.student.lastName}
+                    {doc.student.firstName} {doc.student.lastName} <span className="text-[10px] text-slate-400">{doc.student.admissionNumber}</span>
                   </td>
                   <td className="p-4 text-center">
                     <span className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase tracking-wider rounded border border-emerald-100">
-                      <CheckCircle className="w-3 h-3" /> Completed
+                      <CheckCircle className="w-3 h-3" /> Ready
                     </span>
                   </td>
                   <td className="p-4 text-right">
@@ -144,7 +159,7 @@ export default function DocumentsClient({ templates, recentDocuments }: Document
                       rel="noopener noreferrer"
                       className="inline-flex text-[10px] font-bold px-3 py-1.5 rounded-lg shadow-sm items-center gap-1 ml-auto transition-all bg-white border border-slate-200 text-indigo-600 hover:bg-indigo-50 hover:border-indigo-200"
                     >
-                      <Download className="w-3 h-3"/> Download PDF
+                      <Download className="w-3 h-3"/> Open / Print
                     </a>
                   </td>
                 </tr>

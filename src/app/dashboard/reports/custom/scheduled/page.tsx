@@ -10,8 +10,8 @@ export default async function ScheduledReportsPage() {
     redirect("/login");
   }
 
-  const scheduledReports = await getScheduledReports(session.tenantId);
-  const allReports = await getAllCustomReports(session.tenantId);
+  const scheduledReports = await getScheduledReports();
+  const allReports = await getAllCustomReports();
 
   return (
     <div className="max-w-7xl mx-auto space-y-8 pb-12">
@@ -21,13 +21,12 @@ export default async function ScheduledReportsPage() {
             Scheduled Reports
           </h1>
           <p className="text-sm md:text-base text-slate-500 font-medium mt-2">
-            Manage your automated report deliveries
+            Record when each report should be produced and for whom. No email gateway is configured, so nothing is sent automatically.
           </p>
         </div>
       </div>
       
       <ScheduledClient 
-        tenantId={session.tenantId}
         initialScheduledReports={scheduledReports} 
         allReports={allReports} 
       />

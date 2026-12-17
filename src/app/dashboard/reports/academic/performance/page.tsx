@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { BarChart2, TrendingUp, TrendingDown, Minus, Download, Filter, Target, X, Check } from "lucide-react";
 import { getPerformanceData, getFilterOptions } from "./actions";
+import { useSearchParams } from "next/navigation";
 
 type PerformanceData = Awaited<ReturnType<typeof getPerformanceData>>;
 type FilterOptions = Awaited<ReturnType<typeof getFilterOptions>>;
@@ -14,13 +15,14 @@ export default function AcademicPerformanceTab() {
   
   const [termId, setTermId] = useState<string>("");
   const [classId, setClassId] = useState<string>("");
+  const searchParams = useSearchParams();
 
   useEffect(() => {
     async function load() {
       setLoading(true);
       try {
         const [res, opts] = await Promise.all([
-           getPerformanceData(),
+           getPerformanceData({ termId: searchParams.get("term") || undefined, classId: searchParams.get("class") || undefined }),
            getFilterOptions()
         ]);
         setData(res);
@@ -31,8 +33,10 @@ export default function AcademicPerformanceTab() {
         setLoading(false);
       }
     }
+    setTermId(searchParams.get("term") || "");
+    setClassId(searchParams.get("class") || "");
     load();
-  }, []);
+  }, [searchParams]);
 
   const handleApplyFilters = async () => {
     setLoading(true);

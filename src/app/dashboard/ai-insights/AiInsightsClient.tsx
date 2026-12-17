@@ -2,6 +2,7 @@
 
 import { processAiQuery } from "./actions";
 import React, { useState, useRef, useEffect } from "react";
+import Link from "next/link";
 import {
   Sparkles, TrendingDown, TrendingUp, AlertCircle, ArrowRight,
   Send, BookOpen, DollarSign, Users, Truck, Brain,
@@ -19,6 +20,7 @@ interface Alert {
   title: string;
   detail: string;
   action: string;
+  href: string;
   metric?: string;
   change?: string;
   changeUp?: boolean;
@@ -54,39 +56,17 @@ const categoryConfig = {
 
 const SUGGESTED_PROMPTS = [
   "Who are the top 10 fee defaulters?",
-  "Which class needs academic intervention?",
-  "Show today's absent teachers.",
-  "Predict Term 3 fee collection.",
-  "Which students are at dropout risk?",
-  "Summarise this week's activities.",
+  "Show today's student attendance.",
+  "What is the school mean score?",
 ];
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
     role: "ai",
-    text: "Hello! I'm MyShule AI, your school intelligence consultant. I can analyse data, flag risks, and give you actionable recommendations. What would you like to know?",
+    text: "Hello! I'm MyShule AI, your school intelligence consultant. I answer from this school's live records: fee defaulters, today's attendance and the exam mean. What would you like to know?",
     timestamp: "Just now",
   },
 ];
-
-const AI_RESPONSES: Record<string, string> = {
-  "who are the top 10 fee defaulters?": "Here are the top 10 fee defaulters this term:\n1. Faith Wanjiku (Form 4E) — KES 22,000\n2. Brian Omondi (Form 3W) — KES 18,500\n3. Amos Kibet (Form 4E) — KES 16,200\n4. Samuel Ochieng (Form 1S) — KES 14,800\n5. Grace Akinyi (Form 3E) — KES 12,600\n…and 5 more. I recommend sending an automated SMS to all 10 parents today.",
-  "which class needs academic intervention?": "Based on assessment data:\n🔴 Form 2 East — Mean: 47% (critical)\n🟡 Form 1 North — Mean: 54% (needs support)\n🟡 Form 3 West — Mean: 56% (monitoring)\n\nI recommend scheduling a meeting with Form 2 East's class teacher and subject HODs immediately.",
-  "show today's absent teachers.": "Today's absent teachers (4 out of 58):\n• Mr. John Kamau — Not reported (unexcused)\n• Mrs. Grace Chebet — Sick leave\n• Mr. Peter Otieno — Personal leave approved\n• Ms. Alice Njeri — No reason given\n\nI've identified 3 unallocated periods that need substitute cover.",
-  "predict term 3 fee collection.": "Based on historical collection patterns:\n📊 Predicted Term 3 Collection: KES 5.8M (87% of target)\n• Early payers: 38% of parents (same as Term 2)\n• Expected defaulters: 112 parents\n• Recommend early SMS campaign 2 weeks before term opens.",
-  "which students are at dropout risk?": "AI dropout risk analysis (based on attendance + fee arrears + academic performance):\n🔴 High risk: 8 students in Form 1-2\n🟡 Medium risk: 23 students across all forms\n\nTop risk student: Kevin Kiprop (Form 1A) — 68% attendance, KES 14,000 arrears, declining grades.",
-  "summarise this week's activities.": "Week Summary (Aug 4–9, 2026):\n✅ Mid-term exams concluded — 98% student participation\n⚠️ 3 teachers missed lesson plan submissions\n💰 KES 420,000 collected in fees (daily average)\n📚 2 CBC assessment rubrics updated by HODs\n🚌 Bus #1 completed 4 routes without incident",
-};
-
-function getAIResponse(input: string): string {
-  const key = input.toLowerCase().trim();
-  for (const [prompt, response] of Object.entries(AI_RESPONSES)) {
-    if (key.includes(prompt.toLowerCase().split(" ")[0]) || key === prompt.toLowerCase()) {
-      return response;
-    }
-  }
-  return `I'm analysing your query: "${input}"\n\nBased on available school data, I can see relevant patterns. For a full analysis, please refine your question or choose a suggested prompt above. I have access to academic, finance, HR, and operations data.`;
-}
 
 // ─── Alert Card ─────────────────────────────────────────────────────────────
 
@@ -127,7 +107,7 @@ function AlertCard({ alert }: { alert: Alert }) {
         <p className="text-xs font-medium text-slate-600 leading-relaxed">{alert.detail}</p>
       </div>
 
-      <button className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs font-black text-white transition-all hover:opacity-90 bg-gradient-to-r ${
+      <Link href={alert.href} className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs font-black text-white transition-all hover:opacity-90 bg-gradient-to-r ${
         alert.severity === "critical" ? "from-rose-500 to-red-600 shadow-rose-200" :
         alert.severity === "warning"  ? "from-amber-500 to-orange-500 shadow-amber-200" :
         alert.severity === "positive" ? "from-emerald-500 to-teal-500 shadow-emerald-200" :
@@ -135,14 +115,14 @@ function AlertCard({ alert }: { alert: Alert }) {
       } shadow-md`}>
         {alert.action}
         <ArrowRight className="w-3.5 h-3.5" />
-      </button>
+      </Link>
     </div>
   );
 }
 
 // ─── Main Page ───────────────────────────────────────────────────────────────
 
-export default function AiInsightsClient({ initialAlerts, initialSections }: { initialAlerts: Alert[], initialSections: any[] }) {
+export default function AiInsightsClient({ initialAlerts, initialSections, kpis }: { initialAlerts: Alert[], initialSections: any[], kpis: { label: string; value: string }[] }) {
   const ALERTS = initialAlerts;
   const INTELLIGENCE_SECTIONS = initialSections.map(sec => {
     let icon = BookOpen, color = "from-indigo-600 to-violet-600", bg = "bg-indigo-50", border = "border-indigo-200", text = "text-indigo-700";
@@ -309,7 +289,7 @@ export default function AiInsightsClient({ initialAlerts, initialSections }: { i
                   {/* Section Body */}
                   <div className={`transition-all duration-300 overflow-hidden ${isOpen ? "max-h-96" : "max-h-0"}`}>
                     <div className="p-5 space-y-3">
-                      {section.insights.map((insight, i) => (
+                      {section.insights.map((insight: any, i: number) => (
                         <div key={i} className={`flex items-start gap-3 p-3 rounded-xl border ${section.border} ${section.bg}`}>
                           <div className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${insight.risk === "high" ? "bg-rose-500" : insight.risk === "medium" ? "bg-amber-500" : "bg-emerald-500"}`} />
                           <p className={`text-xs font-medium ${section.text}`}>{insight.text}</p>
@@ -325,7 +305,7 @@ export default function AiInsightsClient({ initialAlerts, initialSections }: { i
                   {/* Collapsed preview */}
                   {!isOpen && (
                     <div className="px-5 py-3 flex items-center gap-2">
-                      {section.insights.map((insight, i) => (
+                      {section.insights.map((insight: any, i: number) => (
                         <div key={i} className={`w-2 h-2 rounded-full ${insight.risk === "high" ? "bg-rose-400" : insight.risk === "medium" ? "bg-amber-400" : "bg-emerald-400"}`} />
                       ))}
                       <span className="text-xs text-slate-400 font-medium ml-1">Click to expand</span>
@@ -341,12 +321,7 @@ export default function AiInsightsClient({ initialAlerts, initialSections }: { i
         <div>
           <h2 className="text-xs font-black text-slate-500 uppercase tracking-wider mb-3">Key Performance Indicators</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {[
-              { label: "Academic Mean",   value: "B+ (8.4)", icon: Target,    change: "+0.4", up: true,  color: "from-indigo-500 to-violet-500" },
-              { label: "Fee Collection",  value: "71%",      icon: BarChart3, change: "–18%", up: false, color: "from-emerald-500 to-teal-500" },
-              { label: "Avg Attendance",  value: "88.4%",    icon: Activity,  change: "+1.2%",up: true,  color: "from-sky-500 to-blue-500" },
-              { label: "Staff Present",   value: "54/58",    icon: Users,     change: "93%",  up: true,  color: "from-violet-500 to-purple-500" },
-            ].map(kpi => {
+            {kpis.map((k, i) => ({ ...k, icon: [Target, BarChart3, Activity, Users][i % 4], color: ["from-indigo-500 to-violet-500", "from-emerald-500 to-teal-500", "from-sky-500 to-blue-500", "from-violet-500 to-purple-500"][i % 4] })).map(kpi => {
               const Icon = kpi.icon;
               return (
                 <div key={kpi.label} className={`bg-gradient-to-br ${kpi.color} rounded-2xl p-4 text-white shadow-lg relative overflow-hidden group`}>
@@ -355,10 +330,7 @@ export default function AiInsightsClient({ initialAlerts, initialSections }: { i
                   <Icon className="w-5 h-5 text-white/70 mb-2" />
                   <p className="text-2xl font-black">{kpi.value}</p>
                   <p className="text-[10px] text-white/70 font-bold uppercase tracking-wider mt-0.5">{kpi.label}</p>
-                  <div className={`flex items-center gap-1 mt-1.5 text-[10px] font-black ${kpi.up ? "text-emerald-200" : "text-rose-200"}`}>
-                    {kpi.up ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                    {kpi.change} vs last term
-                  </div>
+
                 </div>
               );
             })}

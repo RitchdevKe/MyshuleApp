@@ -16,8 +16,8 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
     orderBy: { startDate: 'desc' },
   });
 
-  let activeYearId = yearId;
-  if (!activeYearId) {
+  let activeYearId = yearId === "all" ? undefined : yearId;
+  if (!activeYearId && yearId !== "all") {
     const activeYear = academicYears.find(y => y.isActiveYear) || academicYears[0];
     activeYearId = activeYear?.id;
   }
@@ -27,8 +27,9 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
     orderBy: { startDate: 'asc' },
   }) : [];
 
-  let activeTermId = termId;
-  if (!activeTermId && terms.length > 0) {
+  // termId "all" = every term of the selected year.
+  let activeTermId = termId === "all" ? undefined : termId;
+  if (!activeTermId && termId !== "all" && terms.length > 0) {
     const activeTerm = terms.find(t => t.isActiveTerm) || terms[0];
     activeTermId = activeTerm?.id;
   }
@@ -37,22 +38,13 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
   
   // Total Revenue (Payments for the active term if invoice is linked, or just generally in timeframe)
   // For simplicity, we can get Invoices for the active term, and their payments.
-  let revenue = 0;
-  if (activeTermId) {
-    const termInvoices = await prisma.invoice.findMany({
-      where: { tenantId: tenantId, academicTermId: activeTermId },
-      include: { payments: true }
-    });
-    revenue = termInvoices.reduce((acc, inv) => {
-      const paid = inv.payments.reduce((sum, p) => sum + (p.status === 'ALLOCATED' ? p.amount : 0), 0);
-      return acc + paid;
-    }, 0);
-  } else {
-     const payments = await prisma.payment.findMany({
-       where: { tenantId: tenantId, status: 'ALLOCATED' }
-     });
-     revenue = payments.reduce((acc, p) => acc + p.amount, 0);
-  }
+  // Revenue = amount paid on this period's invoices (same basis as Finance: CANCELLED/DRAFT excluded).
+  const termIds = activeTermId ? [activeTermId] : terms.map(t => t.id);
+  const invWhere = { tenantId, status: { notIn: ["CANCELLED", "DRAFT"] as ("CANCELLED" | "DRAFT")[] }, ...(activeYearId ? { academicTermId: { in: termIds } } : {}) };
+  const revAgg = await prisma.invoice.aggregate({ where: invWhere, _sum: { amountPaid: true, totalAmount: true, balanceDue: true } });
+  const revenue = revAgg._sum.amountPaid || 0;
+  const billed = revAgg._sum.totalAmount || 0;
+  const outstanding = revAgg._sum.balanceDue || 0;
 
   // Population
   const students = await prisma.student.findMany({
@@ -71,11 +63,11 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
 
   // Mean Score
   let examResults = [];
-  if (activeTermId) {
+  if (activeYearId) {
     examResults = await prisma.examResult.findMany({
       where: { 
         tenantId: tenantId,
-        exam: { academicTermId: activeTermId }
+        exam: { academicTermId: { in: termIds } }
       },
       include: { subject: true }
     });
@@ -117,11 +109,11 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
 
   // Avg Attendance
   let attendanceRecords = [];
-  if (activeTermId) {
+  if (activeYearId) {
     attendanceRecords = await prisma.attendanceRecord.findMany({
       where: {
         register: {
-          academicTermId: activeTermId,
+          academicTermId: { in: termIds },
           tenantId: tenantId
         }
       }
@@ -139,27 +131,29 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
   const avgAttendance = totalAtt > 0 ? ((presentAtt / totalAtt) * 100).toFixed(1) + '%' : 'N/A';
 
   const latestRegisters = await prisma.attendanceRegister.findMany({
-    where: { tenantId: tenantId, academicTermId: activeTermId || undefined },
+    where: { tenantId: tenantId, ...(activeYearId ? { academicTermId: { in: termIds } } : {}) },
     orderBy: { date: 'desc' },
     take: 25,
-    include: { records: true }
+    include: { records: true, stream: { select: { name: true } } }
   });
 
+  // One cell per recently marked register: share of the class absent that day.
   const heatmapData = latestRegisters.map(reg => {
     const total = reg.records.length;
     const absent = reg.records.filter(r => r.status === 'ABSENT').length;
-    return total > 0 ? Math.min(absent / total, 0.8) : 0;
+    return {
+      label: `${reg.stream?.name ?? 'Register'} · ${reg.date.toLocaleDateString('en-KE', { day: 'numeric', month: 'short' })}`,
+      absent,
+      total,
+      rate: total > 0 ? absent / total : 0,
+    };
   });
-
-  while (heatmapData.length < 25) {
-    heatmapData.push(0);
-  }
 
   // Finance Line Chart (fee collection vs expected over months)
   // Let's get invoices grouped by month of issueDate.
   const invoices = await prisma.invoice.findMany({
-    where: { tenantId: tenantId, academicTermId: activeTermId || undefined },
-    include: { payments: true }
+    where: invWhere,
+    select: { issueDate: true, totalAmount: true, amountPaid: true }
   });
 
   const monthMap: Record<string, { expected: number, collected: number }> = {};
@@ -167,8 +161,7 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
     const m = new Date(inv.issueDate).toLocaleString('default', { month: 'short' });
     if (!monthMap[m]) monthMap[m] = { expected: 0, collected: 0 };
     monthMap[m].expected += inv.totalAmount;
-    const paid = inv.payments.reduce((sum, p) => sum + (p.status === 'ALLOCATED' ? p.amount : 0), 0);
-    monthMap[m].collected += paid;
+    monthMap[m].collected += inv.amountPaid || 0;
   });
 
   const feeData = Object.keys(monthMap).map(m => ({
@@ -176,10 +169,6 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
     expected: monthMap[m].expected,
     collected: monthMap[m].collected
   }));
-  // If empty, provide mock structure so chart doesn't crash
-  if (feeData.length === 0) {
-    feeData.push({ month: 'Jan', expected: 0, collected: 0 });
-  }
 
   return {
     academicYears,
@@ -187,6 +176,9 @@ export async function getAnalyticsData(yearId?: string, termId?: string) {
     activeYearId,
     activeTermId,
     revenue,
+    billed,
+    outstanding,
+    heatmapData,
     population,
     popData,
     meanScoreLabel,

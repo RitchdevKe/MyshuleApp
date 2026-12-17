@@ -32,7 +32,8 @@ export async function getQuickSearchStudents(tab: string, query: string) {
         }
       },
       invoices: {
-        where: { status: { not: "CANCELLED" } }
+        where: { status: { notIn: ["CANCELLED", "DRAFT"] } },
+        select: { balanceDue: true }
       },
       hostelAllocation: true
     }
@@ -44,16 +45,11 @@ export async function getQuickSearchStudents(tab: string, query: string) {
     const grade = activeEnrollment?.class?.name || "Unassigned";
 
     // Phone
-    const phone = student.parents[0]?.parent?.phoneNumber || "No Phone";
+    const phone = student.parents[0]?.parent?.phonePrimary || "No Phone";
 
     // Balance calculation
-    let totalAmount = 0;
-    let amountPaid = 0;
-    student.invoices.forEach(inv => {
-      totalAmount += inv.totalAmount;
-      amountPaid += (inv.amountPaid || 0);
-    });
-    const balance = Math.max(0, totalAmount - amountPaid);
+    // Same basis as Finance: sum of open invoice balances.
+    const balance = Math.max(0, student.invoices.reduce((sum, inv) => sum + (inv.balanceDue || 0), 0));
     
     // Status
     const isCritical = balance > 15000;
@@ -108,4 +104,10 @@ export async function getQuickSearchStudents(tab: string, query: string) {
   // Limit to avoid sending massive data to client in one go
   // But for quick search, a hundred is fine
   return filtered.slice(0, 100);
+}
+
+export async function getQuickSearchCount() {
+  const session = await getSession();
+  if (!session?.tenantId) throw new Error("Unauthorized");
+  return prisma.student.count({ where: { tenantId: session.tenantId, status: "ACTIVE" } });
 }

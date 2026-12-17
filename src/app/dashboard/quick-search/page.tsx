@@ -1,9 +1,9 @@
 import React from 'react';
 import QuickSearchClient from './QuickSearchClient';
-import { getQuickSearchStudents } from './actions';
+import { getQuickSearchStudents, getQuickSearchCount } from './actions';
 
 export default async function QuickSearchPage() {
-  const initialStudents = await getQuickSearchStudents("all", "");
-  
-  return <QuickSearchClient initialStudents={initialStudents} />;
+  const [initialStudents, totalStudents] = await Promise.all([getQuickSearchStudents("all", ""), getQuickSearchCount()]);
+
+  return <QuickSearchClient initialStudents={initialStudents} totalStudents={totalStudents} />;
 }

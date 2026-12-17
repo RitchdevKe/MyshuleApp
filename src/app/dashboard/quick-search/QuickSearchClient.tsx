@@ -6,20 +6,21 @@ import {
   Clock, UserCheck, Users, BookOpen, FileText,
   ChevronRight, X, TrendingUp, AlertCircle, CheckCircle2, Zap
 } from "lucide-react";
+import Link from "next/link";
 import { getQuickSearchStudents } from "./actions";
 
 type StudentData = Awaited<ReturnType<typeof getQuickSearchStudents>>[0];
 
 const quickActions = [
-  { icon: Users, label: "Enroll New Student" },
-  { icon: CreditCard, label: "Record Fee Payment" },
-  { icon: MessageSquare, label: "Send SMS Blast" },
-  { icon: FileText, label: "Generate Report" },
-  { icon: BookOpen, label: "Create Exam" },
-  { icon: UserCheck, label: "Mark Attendance" },
+  { icon: Users, label: "New Admission", href: "/dashboard/registration/admissions/applications/new" },
+  { icon: CreditCard, label: "Record Fee Payment", href: "/dashboard/finance/collections/payments-receipts" },
+  { icon: MessageSquare, label: "Send Message", href: "/dashboard/communication/hub" },
+  { icon: FileText, label: "Reports", href: "/dashboard/reports" },
+  { icon: BookOpen, label: "Assessment", href: "/dashboard/academics/assessment" },
+  { icon: UserCheck, label: "Mark Attendance", href: "/dashboard/student-life/attendance/daily" },
 ];
 
-const recentSearches = ["Kevin Kiprop", "Form 4 East", "Faith Wanjiku", "ADM-2041", "0712345678"];
+const RECENT_KEY = "myshule:quick-search:recent";
 
 const filterTabs = [
   { id: "all", label: "All Students" },
@@ -48,7 +49,13 @@ const statusConfig = {
   },
 };
 
-export default function QuickSearchClient({ initialStudents }: { initialStudents: StudentData[] }) {
+export default function QuickSearchClient({ initialStudents, totalStudents }: { initialStudents: StudentData[]; totalStudents: number }) {
+  // Recent searches are this browser's own real searches (stored locally), not sample names.
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  useEffect(() => {
+    try { setRecentSearches(JSON.parse(localStorage.getItem(RECENT_KEY) || "[]")); } catch { /* ignore */ }
+  }, []);
+  const reqId = useRef(0);
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("all");
   const [isFocused, setIsFocused] = useState(false);
@@ -58,14 +65,22 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
-    let isMounted = true;
-    startTransition(async () => {
-      const data = await getQuickSearchStudents(activeFilter, query);
-      if (isMounted) {
-        setStudents(data);
+    const id = ++reqId.current;
+    const t = setTimeout(() => {
+      startTransition(async () => {
+        const data = await getQuickSearchStudents(activeFilter, query);
+        if (id === reqId.current) setStudents(data); // ignore out-of-order replies
+      });
+      const q = query.trim();
+      if (q.length >= 3) {
+        setRecentSearches(prev => {
+          const next = [q, ...prev.filter(p => p.toLowerCase() !== q.toLowerCase())].slice(0, 6);
+          try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+          return next;
+        });
       }
-    });
-    return () => { isMounted = false; };
+    }, 300);
+    return () => clearTimeout(t);
   }, [query, activeFilter]);
 
   return (
@@ -75,11 +90,11 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white/40 backdrop-blur-md p-5 rounded-3xl border border-white/60 shadow-sm">
         <div>
           <h1 className="text-3xl font-black text-slate-800 tracking-tight">Quick Search</h1>
-          <p className="text-sm text-slate-500 font-medium mt-1">Find students, staff, parents and records instantly.</p>
+          <p className="text-sm text-slate-500 font-medium mt-1">Find active students by name, admission number, class or parent phone.</p>
         </div>
         <div className="flex items-center gap-2 bg-primary-900 px-4 py-2.5 rounded-2xl shadow-sm text-white">
           <TrendingUp className="w-4 h-4 text-secondary-500" />
-          <span className="text-xs font-black">1,284 Records Indexed</span>
+          <span className="text-xs font-black">{totalStudents.toLocaleString()} Active Students</span>
         </div>
       </div>
 
@@ -148,6 +163,7 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
               <h3 className="font-bold text-slate-800">Recent Searches</h3>
             </div>
             <div className="space-y-2">
+              {recentSearches.length === 0 && <p className="text-sm text-slate-500">Your searches will appear here.</p>}
               {recentSearches.map((term, i) => (
                 <button
                   key={i}
@@ -176,15 +192,16 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
               {quickActions.map((action, i) => {
                 const Icon = action.icon;
                 return (
-                  <button
+                  <Link
                     key={i}
+                    href={action.href}
                     className="flex flex-col items-center justify-center text-center gap-3 p-5 rounded-2xl border border-slate-200 bg-white hover:bg-primary-900 hover:border-primary-900 hover:text-white hover:shadow-lg hover:-translate-y-1 transition-all duration-300 group"
                   >
                     <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-primary-50 text-primary-900 group-hover:bg-white/10 group-hover:text-white transition-colors">
                       <Icon className="w-6 h-6" />
                     </div>
                     <span className="text-xs font-bold text-slate-700 group-hover:text-white leading-tight">{action.label}</span>
-                  </button>
+                  </Link>
                 );
               })}
             </div>
@@ -225,7 +242,7 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
                         {student.initials}
                       </div>
                       <div className="text-right">
-                        <span className="text-[10px] font-black text-slate-400 block mb-1">ADM-{student.id}</span>
+                        <span className="text-[10px] font-black text-slate-400 block mb-1">{student.admissionNumber}</span>
                         <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${config.badge}`}>
                           <StatusIcon className="w-3.5 h-3.5" />
                           {student.status}
@@ -249,16 +266,16 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
                     </div>
 
                     <div className="grid grid-cols-4 gap-2 border-t border-slate-100 pt-4 mt-auto">
-                      <button className="col-span-2 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 transition-colors shadow-sm" title="View Profile">
+                      <Link href={`/dashboard/student-life/attendance/students?student=${student.id}`} className="col-span-2 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 transition-colors shadow-sm" title="Open student record (attendance profile)">
                         <Eye className="w-4 h-4" />
                         Profile
-                      </button>
-                      <button className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-secondary-50 hover:text-secondary-600 hover:border-secondary-200 flex items-center justify-center transition-all" title="Send Message">
+                      </Link>
+                      <Link href="/dashboard/communication/hub" className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-secondary-50 hover:text-secondary-600 hover:border-secondary-200 flex items-center justify-center transition-all py-2.5" title="Send Message">
                         <MessageSquare className="w-4 h-4" />
-                      </button>
-                      <button className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200 flex items-center justify-center transition-all" title="Record Payment">
+                      </Link>
+                      <Link href={`/dashboard/finance/fees-billing/statements?studentId=${student.id}`} className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200 flex items-center justify-center transition-all py-2.5" title="Fee statement">
                         <CreditCard className="w-4 h-4" />
-                      </button>
+                      </Link>
                     </div>
                   </div>
                 );
@@ -272,7 +289,7 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
       {query.trim() === "" && (
         <div className="space-y-4 pt-4 border-t border-slate-200/50">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-black text-slate-500 uppercase tracking-wider">All Students — {students.length} Records</h3>
+            <h3 className="text-xs font-black text-slate-500 uppercase tracking-wider">{activeFilter === "all" ? `All Students — showing ${students.length} of ${totalStudents}` : `${students.length} matching students`}</h3>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
             {students.map((student) => {
@@ -288,7 +305,7 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
                       {student.initials}
                     </div>
                     <div className="text-right">
-                      <span className="text-[10px] font-black text-slate-400 block mb-1">ADM-{student.id}</span>
+                      <span className="text-[10px] font-black text-slate-400 block mb-1">{student.admissionNumber}</span>
                       <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${config.badge}`}>
                         <StatusIcon className="w-3.5 h-3.5" />
                         {student.status}
@@ -312,16 +329,16 @@ export default function QuickSearchClient({ initialStudents }: { initialStudents
                   </div>
 
                   <div className="grid grid-cols-4 gap-2 border-t border-slate-100 pt-4 mt-auto">
-                    <button className="col-span-2 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 transition-colors shadow-sm" title="View Profile">
+                    <Link href={`/dashboard/student-life/attendance/students?student=${student.id}`} className="col-span-2 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 transition-colors shadow-sm" title="Open student record (attendance profile)">
                       <Eye className="w-4 h-4" />
                       Profile
-                    </button>
-                    <button className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-secondary-50 hover:text-secondary-600 hover:border-secondary-200 flex items-center justify-center transition-all" title="Send Message">
+                    </Link>
+                    <Link href="/dashboard/communication/hub" className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-secondary-50 hover:text-secondary-600 hover:border-secondary-200 flex items-center justify-center transition-all py-2.5" title="Send Message">
                       <MessageSquare className="w-4 h-4" />
-                    </button>
-                    <button className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200 flex items-center justify-center transition-all" title="Record Payment">
+                    </Link>
+                    <Link href={`/dashboard/finance/fees-billing/statements?studentId=${student.id}`} className="col-span-1 rounded-xl text-slate-500 bg-white border border-slate-200 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200 flex items-center justify-center transition-all py-2.5" title="Fee statement">
                       <CreditCard className="w-4 h-4" />
-                    </button>
+                    </Link>
                   </div>
                 </div>
               );

@@ -312,7 +312,20 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
   const liveClassSet = new Set(classesInSession.map(x => x.c));
 
   const todayLessons        = SCHEDULE[selectedClassIdx]?.[dayIdx] || [];
-  const uniqueTeachersToday = useMemo(() => new Set(todayLessons.map(l => l?.teacher.id)).size, [todayLessons]);
+  const uniqueTeachersToday = useMemo(() => new Set(todayLessons.filter(l => l && l.teacher.id !== "none").map(l => l!.teacher.id)).size, [todayLessons]);
+  // Real clash count: the same teacher timetabled in two streams in the same day and period (Academics > Scheduling blocks these on save).
+  const clashCount = useMemo(() => {
+    let n = 0;
+    for (let d = 0; d < 5; d++) {
+      const periods = SCHEDULE[0]?.[d]?.length ?? 0;
+      for (let p = 0; p < periods; p++) {
+        const seen = new Map<string, number>();
+        for (const cls of SCHEDULE) { const id = cls?.[d]?.[p]?.teacher.id; if (id && id !== "none") seen.set(id, (seen.get(id) || 0) + 1); }
+        for (const c of seen.values()) if (c > 1) n += c - 1;
+      }
+    }
+    return n;
+  }, []);
   const freePeriods         = todayLessons.filter(l => !l).length;
   const liveNow             = classesInSession.length > 0;
 
@@ -420,7 +433,7 @@ export default function TimetableClient({ initialData }: { initialData: any }) {
           { icon: CalendarDays,  label: "Periods Today",    value: LESSON_PERIODS.length, color: "text-blue-600 bg-blue-50 border-blue-100" },
           { icon: Users,         label: "Teachers Active",  value: uniqueTeachersToday,   color: "text-emerald-600 bg-emerald-50 border-emerald-100" },
           { icon: Clock,         label: "Free Periods",     value: freePeriods,            color: "text-amber-600 bg-amber-50 border-amber-100" },
-          { icon: AlertTriangle, label: "Clashes Detected", value: 0,                      color: "text-rose-600 bg-rose-50 border-rose-100" },
+          { icon: AlertTriangle, label: "Clashes Detected", value: clashCount,                    color: "text-rose-600 bg-rose-50 border-rose-100" },
         ].map(({ icon: Icon, label, value, color }) => (
           <div key={label} className="bg-white/80 backdrop-blur-xl border border-slate-200/80 rounded-2xl p-5 flex items-center gap-4 shadow-sm">
             <div className={`w-12 h-12 rounded-xl flex items-center justify-center border ${color}`}>

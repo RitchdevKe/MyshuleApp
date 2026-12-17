@@ -25,58 +25,49 @@ export async function getDashboardOverview(schoolLevel: string) {
   const maleStaff = staffRecords.filter(s => s.gender?.toLowerCase() === 'male' || s.gender?.toLowerCase() === 'm').length;
   const femaleStaff = staffRecords.filter(s => s.gender?.toLowerCase() === 'female' || s.gender?.toLowerCase() === 'f').length;
 
-  // 3. Finance (Invoices & Payments)
-  const invoicesAgg = await prisma.invoice.aggregate({
-    where: { tenantId },
-    _sum: {
-      totalAmount: true,
-      amountPaid: true,
-    }
-  });
+  // 3. Finance: same basis as Finance > Overview (invoices excluding CANCELLED/DRAFT; live receipts).
+  // Outstanding = sum of invoice balances, which equals the ledger's Fees Receivable once documents are posted.
+  const invWhere = { tenantId, status: { notIn: ["CANCELLED", "DRAFT"] as ("CANCELLED" | "DRAFT")[] } };
+  const livePayment = { notIn: ["REVERSED", "FAILED"] as ("REVERSED" | "FAILED")[] };
+  const [invoicesAgg, receiptsAgg] = await Promise.all([
+    prisma.invoice.aggregate({ where: invWhere, _sum: { totalAmount: true, amountPaid: true, balanceDue: true } }),
+    prisma.payment.aggregate({ where: { tenantId, status: livePayment }, _sum: { amount: true } }),
+  ]);
 
   const totalExpected = invoicesAgg._sum.totalAmount || 0;
   const totalCollected = invoicesAgg._sum.amountPaid || 0;
+  const totalOutstanding = invoicesAgg._sum.balanceDue || 0;
+  const totalReceipts = receiptsAgg._sum.amount || 0;
 
-  // Revenue by Month (from Payments)
-  // Fetch all payments for this tenant and group by month locally for simplicity
+  // Monthly billed (invoice issue date) vs receipts (payment date) for the current year.
+  const year = new Date().getFullYear();
+  const yearStart = new Date(year, 0, 1);
+  const yearEnd = new Date(year + 1, 0, 1);
   const payments = await prisma.payment.findMany({
-    where: { tenantId, status: 'ALLOCATED' },
+    where: { tenantId, status: livePayment, paymentDate: { gte: yearStart, lt: yearEnd } },
     select: { amount: true, paymentDate: true }
   });
 
   const revenueByMonth = new Map<string, number>();
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  
-  // Initialize current year months to 0
   months.forEach(m => revenueByMonth.set(m, 0));
-
   payments.forEach(p => {
-    const d = new Date(p.paymentDate);
-    // If it's this year
-    if (d.getFullYear() === new Date().getFullYear()) {
-      const m = months[d.getMonth()];
-      revenueByMonth.set(m, (revenueByMonth.get(m) || 0) + p.amount);
-    }
+    const m = months[new Date(p.paymentDate).getMonth()];
+    revenueByMonth.set(m, (revenueByMonth.get(m) || 0) + p.amount);
   });
 
-  // Expected by month from Invoices
   const invoices = await prisma.invoice.findMany({
-    where: { tenantId },
+    where: { ...invWhere, issueDate: { gte: yearStart, lt: yearEnd } },
     select: { totalAmount: true, issueDate: true }
   });
-
   const expectedByMonth = new Map<string, number>();
   months.forEach(m => expectedByMonth.set(m, 0));
-
   invoices.forEach(inv => {
-    const d = new Date(inv.issueDate);
-    if (d.getFullYear() === new Date().getFullYear()) {
-      const m = months[d.getMonth()];
-      expectedByMonth.set(m, (expectedByMonth.get(m) || 0) + inv.totalAmount);
-    }
+    const m = months[new Date(inv.issueDate).getMonth()];
+    expectedByMonth.set(m, (expectedByMonth.get(m) || 0) + inv.totalAmount);
   });
 
-  const revenueData = months.slice(0, Math.max(new Date().getMonth() + 1, 3)).map(m => ({
+  const revenueData = months.slice(0, new Date().getMonth() + 1).map(m => ({
     name: m,
     expected: expectedByMonth.get(m) || 0,
     collected: revenueByMonth.get(m) || 0
@@ -90,7 +81,8 @@ export async function getDashboardOverview(schoolLevel: string) {
     where: {
       tenantId,
       date: {
-        gte: today
+        gte: today,
+        lt: new Date(today.getTime() + 86400000)
       }
     },
     include: {
@@ -111,10 +103,8 @@ export async function getDashboardOverview(schoolLevel: string) {
     });
   });
 
-  let attendancePercentage = 0;
-  if (presentCount + absentCount > 0) {
-    attendancePercentage = (presentCount / (presentCount + absentCount)) * 100;
-  }
+  // null = no register marked today (shown as "Not marked", never as 0%).
+  const attendancePercentage: number | null = presentCount + absentCount > 0 ? (presentCount / (presentCount + absentCount)) * 100 : null;
 
   // 5. Enrollment Distribution
   // Get all students with their class/branch
@@ -132,12 +122,16 @@ export async function getDashboardOverview(schoolLevel: string) {
     }
   });
 
+  const seenStudents = new Set<string>();
+  let other = 0;
   let prePrimary = 0;
   let primary = 0;
   let junior = 0;
   let senior = 0;
 
   studentEnrollments.forEach(enr => {
+    if (seenStudents.has(enr.studentId)) return;
+    seenStudents.add(enr.studentId);
     const levels = enr.class?.branch?.levelTypes || [];
     if (levels.includes('PRE_PRIMARY')) prePrimary++;
     else if (levels.includes('PRIMARY')) primary++;
@@ -150,7 +144,7 @@ export async function getDashboardOverview(schoolLevel: string) {
       else if (name.includes('grade') && name.match(/grade [1-6]/)) primary++;
       else if (name.includes('grade') && name.match(/grade [7-9]/)) junior++;
       else if (name.includes('grade') && name.match(/grade 1[0-2]/)) senior++;
-      else primary++; // Default
+      else other++;
     }
   });
 
@@ -159,12 +153,9 @@ export async function getDashboardOverview(schoolLevel: string) {
     { name: "Primary", value: primary },
     { name: "Junior", value: junior },
     { name: "Senior", value: senior },
+    { name: "Other classes", value: other },
+    { name: "Not in a class", value: Math.max(0, totalStudents - seenStudents.size) },
   ].filter(d => d.value > 0);
-
-  // Fallback if no enrollment data yet, just so chart isn't empty
-  if (enrollmentData.length === 0) {
-    enrollmentData.push({ name: "Unassigned", value: totalStudents || 1 });
-  }
 
   // 6. Performance (Real Data Aggregation)
   const examResults = await prisma.examResult.findMany({
@@ -238,13 +229,6 @@ export async function getDashboardOverview(schoolLevel: string) {
     };
   }).filter(p => p.cat > 0 || p.exam > 0);
 
-  // Fallback if no performance data exists
-  if (performanceData.length === 0) {
-    performanceData.push(
-      { grade: "Pre-Primary", cat: 0, exam: 0, average: 0 },
-      { grade: "Primary", cat: 0, exam: 0, average: 0 }
-    );
-  }
 
   return {
     stats: {
@@ -254,13 +238,16 @@ export async function getDashboardOverview(schoolLevel: string) {
       staff: totalStaff,
       maleStaff,
       femaleStaff,
-      attendance: attendancePercentage.toFixed(1),
+      attendance: attendancePercentage === null ? null : attendancePercentage.toFixed(1),
+      attendanceMarked: presentCount + absentCount,
       absent: absentCount
     },
     revenue: revenueData,
     enrollment: enrollmentData,
     performance: performanceData,
     totalExpected,
-    totalCollected
+    totalCollected,
+    totalOutstanding,
+    totalReceipts
   };
 }

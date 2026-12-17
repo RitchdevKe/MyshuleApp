@@ -23,7 +23,8 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
   const dataDialogRef = useRef<HTMLDialogElement>(null);
 
   const data = initialData;
-  const { stats, revenue, enrollment, performance, totalExpected, totalCollected } = data;
+  const { stats, revenue, enrollment, performance, totalExpected, totalCollected, totalOutstanding, totalReceipts } = data;
+  const kes = (n: number) => `KES ${Math.round(n).toLocaleString()}`;
 
   const collectionPercentage = totalExpected > 0 ? (totalCollected / totalExpected) * 100 : 0;
 
@@ -42,9 +43,11 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
       ["Boys", stats.boys],
       ["Girls", stats.girls],
       ["Total Staff", stats.staff],
-      ["Fees Collected", totalCollected],
-      ["Fees Expected", totalExpected],
-      ["Attendance %", stats.attendance],
+      ["Fees Billed (invoices)", totalExpected],
+      ["Paid on Invoices", totalCollected],
+      ["Fees Outstanding", totalOutstanding],
+      ["Fee Receipts (all payments)", totalReceipts],
+      ["Today's Attendance %", stats.attendance ?? "Not marked"],
     ];
     
     const csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
@@ -118,10 +121,9 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
         <div className="bg-white rounded-2xl p-5 border-t-8 border-b-4 border-x-2 border-slate-200 border-t-emerald-500 shadow-sm relative overflow-hidden group">
           <div className="flex justify-between items-start mb-4">
             <div>
-              <p className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Fees Collected</p>
-              <h3 className="text-2xl font-extrabold text-slate-800">
-                {(totalCollected / 1000000).toFixed(1)}M <span className="text-sm text-slate-400 font-normal">KES</span>
-              </h3>
+              <p className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Fees Outstanding</p>
+              <h3 className="text-2xl font-extrabold text-slate-800">{kes(totalOutstanding)}</h3>
+              <p className="text-[11px] text-slate-500 mt-1">Billed {kes(totalExpected)} · Receipts {kes(totalReceipts)}</p>
             </div>
             <div className="h-10 w-10 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
               <Wallet className="w-5 h-5" />
@@ -131,7 +133,7 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
             <div className="w-full bg-slate-100 rounded-full h-1.5 max-w-[100px]">
               <div className="bg-emerald-500 h-1.5 rounded-full transition-all duration-500" style={{ width: `${Math.min(100, collectionPercentage)}%` }}></div>
             </div>
-            <span className="text-slate-500 font-medium">{collectionPercentage.toFixed(0)}% of Target</span>
+            <span className="text-slate-500 font-medium">{totalExpected > 0 ? `${collectionPercentage.toFixed(1)}% of billed is paid` : "No invoices"}</span>
           </div>
         </div>
 
@@ -139,7 +141,7 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
           <div className="flex justify-between items-start mb-4">
             <div>
               <p className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-1">Today's Attendance</p>
-              <h3 className="text-3xl font-extrabold text-slate-800">{stats.attendance}%</h3>
+              <h3 className="text-3xl font-extrabold text-slate-800">{stats.attendance === null ? "Not marked" : `${stats.attendance}%`}</h3>
             </div>
             <div className="h-10 w-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-500 group-hover:bg-blue-500 group-hover:text-white transition-colors">
               <CalendarCheck className="w-5 h-5" />
@@ -147,7 +149,7 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
           </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="text-rose-500 font-bold bg-rose-50 px-2 py-0.5 rounded-md flex items-center gap-1">
-              <AlertCircle className="w-3 h-3" /> {stats.absent} Absent
+              <AlertCircle className="w-3 h-3" /> {stats.attendance === null ? "No register marked today" : `${stats.absent} absent of ${stats.attendanceMarked}`}
             </span>
           </div>
         </div>
@@ -159,7 +161,7 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
         
         <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm lg:col-span-2">
           <div className="flex items-center justify-between mb-6">
-            <h3 className="text-lg font-bold text-slate-800">Fee Collection Overview</h3>
+            <h3 className="text-lg font-bold text-slate-800">Fees Billed vs Receipts ({new Date().getFullYear()})</h3>
           </div>
           <div className="h-[300px] w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -172,8 +174,8 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
                   contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
                 />
                 <Legend iconType="circle" wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
-                <Bar dataKey="expected" name="Expected (KES)" fill="#f1e7ec" radius={[4, 4, 0, 0]} barSize={20} />
-                <Bar dataKey="collected" name="Collected (KES)" fill="#3a1127" radius={[4, 4, 0, 0]} barSize={20} />
+                <Bar dataKey="expected" name="Billed (KES)" fill="#f1e7ec" radius={[4, 4, 0, 0]} barSize={20} />
+                <Bar dataKey="collected" name="Receipts (KES)" fill="#3a1127" radius={[4, 4, 0, 0]} barSize={20} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -181,6 +183,7 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
 
         <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm flex flex-col">
           <h3 className="text-lg font-bold text-slate-800 mb-6">Enrollment Distribution</h3>
+          {enrollment.length === 0 && <p className="text-sm text-slate-500">No active students yet.</p>}
           <div className="h-[220px] w-full flex-1">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -230,6 +233,9 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
           </div>
         </div>
         
+        {performance.length === 0 ? (
+          <p className="text-sm text-slate-500 py-12 text-center relative z-10">No exam results recorded yet.</p>
+        ) : (
         <div className="h-[320px] w-full relative z-10">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={performance} margin={{ top: 20, right: 20, bottom: 20, left: 0 }}>
@@ -258,6 +264,7 @@ export default function OverviewClient({ initialData }: { initialData: any }) {
             </ComposedChart>
           </ResponsiveContainer>
         </div>
+        )}
       </div>
 
       {/* Export Report Modal */}

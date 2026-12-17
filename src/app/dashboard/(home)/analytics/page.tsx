@@ -5,10 +5,11 @@ import { getAnalyticsData } from './actions';
 export default async function AnalyticsPage({
   searchParams,
 }: {
-  searchParams: { [key: string]: string | string[] | undefined };
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const yearId = typeof searchParams.yearId === 'string' ? searchParams.yearId : undefined;
-  const termId = typeof searchParams.termId === 'string' ? searchParams.termId : undefined;
+  const sp = await searchParams;
+  const yearId = typeof sp.yearId === 'string' ? sp.yearId : undefined;
+  const termId = typeof sp.termId === 'string' ? sp.termId : undefined;
 
   const initialData = await getAnalyticsData(yearId, termId);
 

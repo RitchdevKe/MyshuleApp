@@ -5,7 +5,7 @@ import { getActivities, getRightPanelData } from './actions';
 
 export default async function ActivitiesPage() {
   const initialActivities = await getActivities(20);
-  const { approvals, birthdays } = await getRightPanelData();
+  const { approvals, birthdays, announcements } = await getRightPanelData();
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -26,7 +26,7 @@ export default async function ActivitiesPage() {
 
         {/* Right Panel */}
         <div className="space-y-6">
-          <RightPanelClient initialApprovals={approvals} birthdays={birthdays} />
+          <RightPanelClient initialApprovals={approvals} birthdays={birthdays} announcements={announcements} />
         </div>
       </div>
     </div>

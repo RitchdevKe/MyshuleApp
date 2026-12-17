@@ -110,67 +110,56 @@ export async function getActivities(limit = 20, filter: string = "All", cursorDa
 
 export async function getRightPanelData() {
   const session = await getSession();
-  if (!session?.tenantId) return { approvals: [], birthdays: [] };
+  if (!session?.tenantId) return { approvals: [], birthdays: [], announcements: [] };
 
   const { tenantId } = session;
 
-  const [leaveRequests, budgetApprovals] = await Promise.all([
+  const [leaveRequests, budgetApprovals, students, staff, announcements] = await Promise.all([
     prisma.leaveRequest.findMany({
       where: { tenantId, status: "Pending" },
       include: { staff: { select: { firstName: true, lastName: true } } },
       orderBy: { createdAt: 'desc' },
       take: 3
-    }).catch(() => []),
+    }),
     prisma.budgetApproval.findMany({
       where: { tenantId, status: "PENDING" },
-      include: { budget: { select: { name: true } } },
       orderBy: { createdAt: 'desc' },
       take: 3
-    }).catch(() => [])
+    }),
+    prisma.student.findMany({ where: { tenantId, status: 'ACTIVE' }, select: { id: true, firstName: true, lastName: true, dateOfBirth: true } }),
+    prisma.staff.findMany({ where: { tenantId, status: 'ACTIVE', dateOfBirth: { not: null } }, select: { id: true, firstName: true, lastName: true, jobTitle: true, dateOfBirth: true } }),
+    prisma.announcement.findMany({ where: { tenantId, publishDate: { lte: new Date() } }, orderBy: { publishDate: 'desc' }, take: 4, select: { id: true, title: true, publishDate: true } }),
   ]);
 
+  const budgetNames = new Map((await prisma.budget.findMany({ where: { tenantId, id: { in: budgetApprovals.map(b => b.budgetId) } }, select: { id: true, name: true } })).map(b => [b.id, b.name]));
   const approvals = [
     ...leaveRequests.map(lr => ({
       id: `leave-${lr.id}`,
       title: `Leave Request: ${lr.staff?.firstName} ${lr.staff?.lastName}`,
       subtitle: `${lr.type} Leave`,
       type: 'Leave',
-      action: 'Approve'
+      href: '/dashboard/human-resources/attendance-leave/leave-requests'
     })),
     ...budgetApprovals.map(ba => ({
       id: `budget-${ba.id}`,
-      title: ba.budget?.name || 'Budget Approval',
-      subtitle: 'Requires Signature',
+      title: budgetNames.get(ba.budgetId) || 'Budget Approval',
+      subtitle: 'Budget awaiting approval',
       type: 'Budget',
-      action: 'Approve'
+      href: '/dashboard/finance/budget-planning/approvals'
     }))
   ];
 
-  const [students, staff] = await Promise.all([
-    prisma.student.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: 'desc' },
-      take: 2
-    }).catch(() => []),
-    prisma.staff.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: 'desc' },
-      take: 1
-    }).catch(() => [])
-  ]);
-
+  // Real birthdays: people whose date of birth falls on today's day and month.
+  const now = new Date();
+  const isToday = (d: Date | null) => !!d && d.getUTCDate() === now.getDate() && d.getUTCMonth() === now.getMonth();
   const birthdays = [
-    ...students.map(s => ({
-      id: s.id,
-      name: `${s.firstName} ${s.lastName}`,
-      role: 'Student'
-    })),
-    ...staff.map(s => ({
-      id: s.id,
-      name: `${s.firstName} ${s.lastName}`,
-      role: s.jobTitle || 'Staff'
-    }))
-  ].slice(0, 3); // max 3
+    ...students.filter(s => isToday(s.dateOfBirth)).map(s => ({ id: s.id, name: `${s.firstName} ${s.lastName}`, role: 'Student' })),
+    ...staff.filter(s => isToday(s.dateOfBirth)).map(s => ({ id: s.id, name: `${s.firstName} ${s.lastName}`, role: s.jobTitle || 'Staff' })),
+  ].slice(0, 8);
 
-  return { approvals, birthdays };
+  return {
+    approvals,
+    birthdays,
+    announcements: announcements.map(a => ({ id: a.id, title: a.title, date: a.publishDate.toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) })),
+  };
 }

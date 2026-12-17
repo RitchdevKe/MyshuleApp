@@ -20,8 +20,9 @@ export default function SessionsClient({ initialSessions }: { initialSessions: a
   const handleRevoke = (id: string) => {
     if (confirm("Are you sure you want to revoke this session?")) {
       startTransition(async () => {
-        await revokeSession(id);
-        router.refresh();
+        const res = await revokeSession(id);
+        if (!res.success) window.alert(res.error || "Could not revoke the session.");
+        else router.refresh();
       });
     }
   };
@@ -29,8 +30,9 @@ export default function SessionsClient({ initialSessions }: { initialSessions: a
   const handleRevokeAll = () => {
     if (confirm("Are you sure you want to force revoke all sessions?")) {
       startTransition(async () => {
-        await revokeAllSessions();
-        router.refresh();
+        const res = await revokeAllSessions();
+        if (!res.success) window.alert(res.error || "Could not revoke sessions.");
+        else router.refresh();
       });
     }
   };

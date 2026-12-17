@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Search, ShieldAlert, Lock, Plus } from "lucide-react";
 import { createPolicy, togglePolicyStatus } from "@/app/actions/rolesAndPermissions";
 
@@ -13,22 +14,32 @@ type Policy = {
 };
 
 export default function PoliciesClient({ initialPolicies }: { initialPolicies: Policy[] }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [formError, setFormError] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({ name: "", description: "", scope: "" });
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
     startTransition(async () => {
-      await createPolicy(formData);
+      const res = await createPolicy(formData);
+      if (!res.success) return setFormError(res.error || "Could not save.");
       setIsModalOpen(false);
       setFormData({ name: "", description: "", scope: "" });
+      setNotice({ ok: true, text: "Policy created." });
+      router.refresh();
     });
   };
 
   const handleToggle = (id: string, currentStatus: string) => {
     startTransition(async () => {
-      await togglePolicyStatus(id, currentStatus);
+      const res = await togglePolicyStatus(id, currentStatus);
+      if (!res.success) return setNotice({ ok: false, text: res.error || "Could not update." });
+      setNotice({ ok: true, text: `Policy ${currentStatus === "Active" ? "deactivated" : "activated"}.` });
+      router.refresh();
     });
   };
 
@@ -48,6 +59,7 @@ export default function PoliciesClient({ initialPolicies }: { initialPolicies: P
             New Policy
          </button>
       </div>
+      {notice && (<div className={`mx-6 mt-4 px-4 py-3 rounded-xl text-sm font-medium ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{notice.text}</div>)}
 
       <div className="p-6 grid grid-cols-1 gap-4">
          {initialPolicies.map((policy) => (
@@ -98,6 +110,7 @@ export default function PoliciesClient({ initialPolicies }: { initialPolicies: P
               Create New Policy
             </div>
             <form onSubmit={handleCreate} className="p-5 flex flex-col gap-4">
+              {formError && <p className="text-xs font-medium text-rose-600">{formError}</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Name</label>
                 <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full px-4 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="e.g., MFA Requirement" />

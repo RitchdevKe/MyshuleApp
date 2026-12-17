@@ -9,11 +9,14 @@ export default function PaymentMethodsClient({ initialMethods }: { initialMethod
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [formData, setFormData] = useState({ providerName: 'Stripe', apiKey: '', apiSecret: '', paybillNumber: '' });
 
   const handleAdd = () => {
     startTransition(async () => {
-      await addPaymentMethod(formData);
+      const r = await addPaymentMethod(formData);
+      setNotice({ ok: r.success, text: r.message });
+      if (!r.success) return;
       setIsModalOpen(false);
       setFormData({ providerName: 'Stripe', apiKey: '', apiSecret: '', paybillNumber: '' });
       router.refresh();
@@ -42,6 +45,9 @@ export default function PaymentMethodsClient({ initialMethods }: { initialMethod
         </button>
       </div>
 
+      {notice && (
+        <div className={`px-4 py-2 rounded-xl text-sm font-bold ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{notice.text}</div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {initialMethods.length === 0 ? (
           <div className="col-span-full py-12 text-center bg-white/50 border border-slate-200 border-dashed rounded-3xl">
@@ -61,6 +67,7 @@ export default function PaymentMethodsClient({ initialMethods }: { initialMethod
                 </span>
               </div>
               <h3 className="text-lg font-black text-slate-800">{method.providerName}</h3>
+              {method.apiKey && <div className="text-xs font-mono text-slate-400 mt-1">API key: {method.apiKey}</div>}
               {method.paybillNumber && (
                 <div className="text-sm font-medium text-slate-500 mt-1">
                   Paybill: {method.paybillNumber}
@@ -69,8 +76,10 @@ export default function PaymentMethodsClient({ initialMethods }: { initialMethod
               <div className="mt-auto pt-6 flex justify-end gap-2">
                 <button 
                   onClick={() => startTransition(async () => {
-                    await deletePaymentMethod(method.id);
-                    router.refresh();
+                    if (!window.confirm(`Remove ${method.providerName}?`)) return;
+                    const r = await deletePaymentMethod(method.id);
+                    setNotice({ ok: r.success, text: r.message });
+                    if (r.success) router.refresh();
                   })}
                   disabled={isPending}
                   className="p-2 text-slate-400 hover:text-red-500 transition-colors bg-slate-50 hover:bg-red-50 rounded-xl disabled:opacity-50"

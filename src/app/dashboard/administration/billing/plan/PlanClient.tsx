@@ -13,11 +13,9 @@ export default function PlanClient({ tenant }: { tenant: any }) {
   const handlePlanSelect = (planName: string) => {
     startTransition(async () => {
       const result = await updatePlan(planName);
-      if (result.success) {
-        setMessage(result.message || "Plan updated successfully.");
-        setTimeout(() => setMessage(null), 3000);
-      }
-      router.refresh();
+      setMessage(result.message || (result.success ? "Plan updated." : "Could not change the plan."));
+      setTimeout(() => setMessage(null), 5000);
+      if (result.success) router.refresh();
     });
   };
 

@@ -14,15 +14,19 @@ export default function PoliciesClient({ initialConfig }: { initialConfig: any }
   const [isAddingIp, setIsAddingIp] = useState(false);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const handleSave = () => {
+    setNotice(null);
     startTransition(async () => {
-      await saveExtendedPoliciesConfig({
+      const res = await saveExtendedPoliciesConfig({
         ipWhitelist,
         deviceTrust,
         idleSessionTimeout,
         ipRanges
       });
+      if (!res.success) return setNotice({ ok: false, text: res.error || "Could not save." });
+      setNotice({ ok: true, text: "Saved. Note: these settings are recorded for this school but are not yet enforced at sign-in." });
       router.refresh();
     });
   };
@@ -47,6 +51,7 @@ export default function PoliciesClient({ initialConfig }: { initialConfig: any }
       </div>
 
       <div className="p-6 space-y-6">
+         {notice && (<div className={`px-4 py-3 rounded-xl text-sm font-medium ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{notice.text}</div>)}
          {/* IP Whitelisting */}
          <div className="bg-white border border-slate-200/60 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row gap-6 items-start justify-between">
             <div className="flex gap-4">

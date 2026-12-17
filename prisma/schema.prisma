@@ -175,13 +175,17 @@ model SystemModule {
 }
 
 model TenantSubscription {
-  id         String       @id @default(uuid())
-  tenantId   String
-  moduleId   String
-  status     ModuleStatus @default(ACTIVE)
-  validUntil DateTime?
-  module     SystemModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  tenant     Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id          String       @id @default(uuid())
+  tenantId    String
+  moduleId    String
+  status      ModuleStatus @default(ACTIVE)
+  validUntil  DateTime?
+  module      SystemModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 
   @@unique([tenantId, moduleId])
 }
@@ -199,6 +203,10 @@ model Branch {
   tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   classes     Class[]
   tenantUsers TenantUser[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model AcademicYear {
@@ -267,6 +275,10 @@ model Role {
   permissions RolePermission[]
   tenantUsers TenantUser[]
   invitations UserInvitation[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model Permission {
@@ -287,15 +299,19 @@ model RolePermission {
 }
 
 model TenantUser {
-  id       String  @id @default(uuid())
-  userId   String
-  tenantId String
-  roleId   String
-  branchId String?
-  branch   Branch? @relation(fields: [branchId], references: [id])
-  role     Role    @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  tenant   Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String      @id @default(uuid())
+  userId      String
+  tenantId    String
+  roleId      String
+  branchId    String?
+  branch      Branch?     @relation(fields: [branchId], references: [id])
+  role        Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 
   @@unique([userId, tenantId])
 }
@@ -854,14 +870,18 @@ model BankAccount {
 }
 
 model PaymentGateway {
-  id            String  @id @default(uuid())
+  id            String      @id @default(uuid())
   tenantId      String
   providerName  String
   apiKey        String?
   apiSecret     String?
   paybillNumber String?
-  isActive      Boolean @default(false)
-  tenant        Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  isActive      Boolean     @default(false)
+  tenant        Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById   String?
+  updatedById   String?
+  department    Department?
 }
 
 model ChartOfAccount {
@@ -1090,6 +1110,10 @@ model UserGroup {
   updatedAt   DateTime          @updatedAt
   tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   members     UserGroupMember[]
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model UserGroupMember {
@@ -1104,29 +1128,37 @@ model UserGroupMember {
 }
 
 model UserInvitation {
-  id        String           @id @default(uuid())
-  tenantId  String
-  email     String
-  roleId    String
-  status    InvitationStatus @default(PENDING)
-  sentAt    DateTime         @default(now())
-  expiresAt DateTime
-  role      Role             @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id          String           @id @default(uuid())
+  tenantId    String
+  email       String
+  roleId      String
+  status      InvitationStatus @default(PENDING)
+  sentAt      DateTime         @default(now())
+  expiresAt   DateTime
+  role        Role             @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model AccessRequest {
-  id         String          @id @default(uuid())
-  tenantId   String
-  userId     String
-  request    String
-  reason     String?
-  status     RequestStatus   @default(PENDING)
-  priority   RequestPriority @default(MEDIUM)
-  createdAt  DateTime        @default(now())
-  resolvedAt DateTime?
-  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String          @id @default(uuid())
+  tenantId    String
+  userId      String
+  request     String
+  reason      String?
+  status      RequestStatus   @default(PENDING)
+  priority    RequestPriority @default(MEDIUM)
+  createdAt   DateTime        @default(now())
+  resolvedAt  DateTime?
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 enum TenantStatus {
@@ -1312,25 +1344,33 @@ enum RequestPriority {
 }
 
 model SecurityPolicy {
-  id          String   @id @default(uuid())
+  id          String      @id @default(uuid())
   tenantId    String
   name        String
   description String?
-  status      String   @default("Active")
+  status      String      @default("Active")
   scope       String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model AuthorizationRule {
-  id        String   @id @default(uuid())
-  tenantId  String
-  action    String
-  trigger   String
-  approver  String
-  status    String   @default("Active")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String      @id @default(uuid())
+  tenantId    String
+  action      String
+  trigger     String
+  approver    String
+  status      String      @default("Active")
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 enum ApplicationStage {
@@ -2848,7 +2888,11 @@ model AIKnowledgeBase {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // Ownership: who created / last changed this record and their department at the time
+  createdById String?
+  updatedById String?
+  department  Department?
 }
 
 model AiDailyBrief {

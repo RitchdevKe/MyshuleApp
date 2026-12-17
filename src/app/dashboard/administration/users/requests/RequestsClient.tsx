@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useTransition } from "react";
+import React, { useState, useTransition } from "react";
 import { Search, Unlock, ShieldAlert, CheckCircle, XCircle } from "lucide-react";
 import { approveRequest, rejectRequest } from "@/app/actions/userManagement";
 import { useRouter } from "next/navigation";
@@ -8,11 +8,12 @@ import { useRouter } from "next/navigation";
 export default function RequestsClient({ initialRequests }: { initialRequests: any[] }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = useState("");
 
   const handleAction = async (action: 'approve' | 'reject', id: string) => {
     startTransition(async () => {
-      if (action === 'approve') await approveRequest(id);
-      if (action === 'reject') await rejectRequest(id);
+      const res: any = action === 'approve' ? await approveRequest(id) : await rejectRequest(id);
+      setNotice(res?.success ? `Request ${action === 'approve' ? 'approved' : 'rejected'}.` : res?.error || "Action failed.");
       router.refresh();
     });
   };
@@ -26,6 +27,7 @@ export default function RequestsClient({ initialRequests }: { initialRequests: a
          </div>
       </div>
 
+      {notice && <p className="px-6 pt-4 text-sm font-bold text-emerald-700">{notice}</p>}
       <div className={`divide-y divide-slate-100 transition-opacity ${isPending ? 'opacity-50 pointer-events-none' : ''}`}>
         {initialRequests.map((req) => (
           <div key={req.id} className="p-6 hover:bg-slate-50/50 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -64,7 +66,7 @@ export default function RequestsClient({ initialRequests }: { initialRequests: a
         ))}
         {initialRequests.length === 0 && (
            <div className="p-12 text-center text-slate-500 font-medium text-sm">
-              No pending access requests.
+              No access requests.
            </div>
         )}
       </div>

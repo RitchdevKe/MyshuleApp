@@ -2,92 +2,27 @@
 
 import prisma from "@/lib/prisma";
 import { requireTenantId } from "@/lib/tenant";
+import { stampCreate, audit } from "@/lib/ownership";
+import { requireAdminActor, errorMessage, readPolicy, writePolicy } from "@/app/dashboard/administration/security/_lib/admin";
 
 // --- POLICIES ACTIONS ---
 
-async function getConfigValue(name: string, defaultValue: boolean): Promise<boolean> {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
-  if (!policy) return defaultValue;
-  return policy.status === "Active";
-}
-
-async function setConfigValue(name: string, value: boolean) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
-  
-  const status = value ? "Active" : "Inactive";
-  
-  if (policy) {
-    await prisma.securityPolicy.update({
-      where: { id: policy.id },
-      data: { status }
-    });
-  } else {
-    await prisma.securityPolicy.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        name,
-        status,
-        scope: "TenantConfig"
-      }
-    });
-  }
-}
-
-async function getTimeoutValue(name: string, defaultValue: string): Promise<string> {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
-  if (!policy) return defaultValue;
-  return policy.description || defaultValue;
-}
-
-async function setTimeoutValue(name: string, value: string) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
-  
-  if (policy) {
-    await prisma.securityPolicy.update({
-      where: { id: policy.id },
-      data: { description: value, status: "Active" }
-    });
-  } else {
-    await prisma.securityPolicy.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        name,
-        status: "Active",
-        description: value,
-        scope: "TenantConfig"
-      }
-    });
-  }
-}
+const IPV4_CIDR = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}(\/(3[0-2]|[12]?\d))?$/;
 
 export async function getExtendedPoliciesConfig() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const [ipWhitelist, deviceTrust] = await Promise.all([
-    getConfigValue("POLICY_IP_WHITELIST", false),
-    getConfigValue("POLICY_DEVICE_TRUST", false)
+  const tenantId = await requireTenantId();
+  const [ip, device, timeout, ipRangesPolicies] = await Promise.all([
+    readPolicy(tenantId, "POLICY_IP_WHITELIST"),
+    readPolicy(tenantId, "POLICY_DEVICE_TRUST"),
+    readPolicy(tenantId, "POLICY_IDLE_TIMEOUT"),
+    prisma.securityPolicy.findMany({ where: { tenantId, scope: "IP_RANGE" }, orderBy: { createdAt: "asc" } }),
   ]);
-  
-  const idleSessionTimeout = await getTimeoutValue("POLICY_IDLE_TIMEOUT", "30");
-
-  const ipRangesPolicies = await prisma.securityPolicy.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID, scope: "IP_RANGE" }
-  });
-  
-  const ipRanges = ipRangesPolicies.map(p => p.name);
-
-  return { ipWhitelist, deviceTrust, idleSessionTimeout, ipRanges };
+  return {
+    ipWhitelist: ip?.status === "Active",
+    deviceTrust: device?.status === "Active",
+    idleSessionTimeout: timeout?.description || "30",
+    ipRanges: ipRangesPolicies.map((p) => p.name),
+  };
 }
 
 export async function saveExtendedPoliciesConfig(config: {
@@ -95,70 +30,81 @@ export async function saveExtendedPoliciesConfig(config: {
   deviceTrust?: boolean;
   idleSessionTimeout?: string;
   ipRanges?: string[];
-}) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  if (config.ipWhitelist !== undefined) await setConfigValue("POLICY_IP_WHITELIST", config.ipWhitelist);
-  if (config.deviceTrust !== undefined) await setConfigValue("POLICY_DEVICE_TRUST", config.deviceTrust);
-  if (config.idleSessionTimeout !== undefined) await setTimeoutValue("POLICY_IDLE_TIMEOUT", config.idleSessionTimeout);
-  
-  if (config.ipRanges !== undefined) {
-    // Delete existing IP ranges
-    await prisma.securityPolicy.deleteMany({
-      where: { tenantId: DEFAULT_TENANT_ID, scope: "IP_RANGE" }
-    });
-    
-    // Create new ones
-    if (config.ipRanges.length > 0) {
-      await prisma.securityPolicy.createMany({
-        data: config.ipRanges.map(ip => ({
-          tenantId: DEFAULT_TENANT_ID,
-          name: ip,
-          scope: "IP_RANGE",
-          status: "Active"
-        }))
-      });
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const actor = await requireAdminActor();
+    if (config.idleSessionTimeout !== undefined) {
+      const n = Number(config.idleSessionTimeout);
+      if (!Number.isInteger(n) || n < 5 || n > 1440) return { success: false, error: "Idle timeout must be 5 to 1440 minutes." };
     }
+    let ranges: string[] | undefined;
+    if (config.ipRanges !== undefined) {
+      ranges = [...new Set(config.ipRanges.map((r) => String(r).trim()).filter(Boolean))];
+      const bad = ranges.find((r) => !IPV4_CIDR.test(r));
+      if (bad) return { success: false, error: `"${bad}" is not a valid IPv4 address or CIDR range.` };
+    }
+    const current = await getExtendedPoliciesConfig();
+    const effectiveRanges = ranges ?? current.ipRanges;
+    const effectiveWhitelist = config.ipWhitelist ?? current.ipWhitelist;
+    if (effectiveWhitelist && effectiveRanges.length === 0)
+      return { success: false, error: "Add at least one allowed IP range before turning on the IP allow-list." };
+
+    const on = (v: boolean) => ({ status: v ? ("Active" as const) : ("Inactive" as const) });
+    if (config.ipWhitelist !== undefined) await writePolicy(actor, "POLICY_IP_WHITELIST", on(!!config.ipWhitelist));
+    if (config.deviceTrust !== undefined) await writePolicy(actor, "POLICY_DEVICE_TRUST", on(!!config.deviceTrust));
+    if (config.idleSessionTimeout !== undefined)
+      await writePolicy(actor, "POLICY_IDLE_TIMEOUT", { status: "Active", description: String(Number(config.idleSessionTimeout)) });
+
+    if (ranges !== undefined) {
+      const before = current.ipRanges;
+      const changed = before.length !== ranges.length || before.some((r, i) => r !== ranges![i]);
+      if (changed) {
+        await prisma.$transaction([
+          prisma.securityPolicy.deleteMany({ where: { tenantId: actor.tenantId, scope: "IP_RANGE" } }),
+          prisma.securityPolicy.createMany({
+            data: ranges.map((ip) => ({ tenantId: actor.tenantId, ...stampCreate(actor), name: ip, scope: "IP_RANGE", status: "Active" })),
+          }),
+        ]);
+        await audit(actor, "UPDATE", "SecurityPolicy", null, { name: "IP_RANGES", from: before, to: ranges });
+      }
+    }
+    return { success: true };
+  } catch (e) {
+    return { success: false, error: errorMessage(e, "Could not save the policies.") };
   }
 }
 
 // --- AUDIT ACTIONS ---
 
 export async function getFilteredAuditLogs(query: string, filterState: string) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const baseLogs = await prisma.auditLog.findMany({
-    where: { 
-      tenantId: DEFAULT_TENANT_ID,
-      ...(query && {
+  const tenantId = await requireTenantId();
+  const q = String(query ?? "").trim();
+  const failed = [{ action: { contains: "fail", mode: "insensitive" as const } }, { action: { contains: "error", mode: "insensitive" as const } }];
+  return prisma.auditLog.findMany({
+    where: {
+      tenantId,
+      ...(q && {
         OR: [
-          { action: { contains: query, mode: "insensitive" } },
-          { entityName: { contains: query, mode: "insensitive" } },
-        ]
-      })
+          { action: { contains: q, mode: "insensitive" } },
+          { entityName: { contains: q, mode: "insensitive" } },
+          { user: { email: { contains: q, mode: "insensitive" } } },
+        ],
+      }),
+      ...(filterState === "failed" && { AND: [{ OR: failed }] }),
+      ...(filterState === "success" && { NOT: failed }),
     },
-    include: { user: true },
+    include: { user: { select: { id: true, email: true } } },
     orderBy: { createdAt: "desc" },
-    take: 50
+    take: 100,
   });
-
-  if (filterState === "failed") {
-    return baseLogs.filter(l => l.action.toLowerCase().includes("fail") || l.action.toLowerCase().includes("error"));
-  } else if (filterState === "success") {
-    return baseLogs.filter(l => !(l.action.toLowerCase().includes("fail") || l.action.toLowerCase().includes("error")));
-  }
-  
-  return baseLogs;
 }
 
-export async function logAuditExport() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const admin = await prisma.user.findFirst();
-  await prisma.auditLog.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      userId: admin?.id || "unknown",
-      action: "EXPORT_LOGS",
-      entityName: "AuditLogs",
-      ipAddress: "127.0.0.1"
-    }
-  });
+export async function logAuditExport(): Promise<{ success: boolean; error?: string }> {
+  try {
+    const actor = await requireAdminActor();
+    await audit(actor, "EXPORT_LOGS", "AuditLog", null, {});
+    return { success: true };
+  } catch (e) {
+    return { success: false, error: errorMessage(e, "Could not record the export.") };
+  }
 }

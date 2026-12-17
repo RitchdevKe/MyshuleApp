@@ -5,7 +5,9 @@ import { HardDrive, Users, MessageSquare, Cloud, AlertCircle, ArrowUpRight, File
 
 interface UsageStats {
   studentCount: number;
+  activeStudentCount: number;
   staffCount: number;
+  userCount: number;
   invoiceCount: number;
 }
 
@@ -13,45 +15,15 @@ interface UsageClientProps {
   stats: UsageStats;
 }
 
+type Metric = { title: string; icon: any; used: number; limit: number | null; unit: string; color: string; alert: boolean; alertText?: string; note?: string };
+
 export default function UsageClient({ stats }: UsageClientProps) {
-  const metrics = [
-    {
-      title: "Student Profiles",
-      icon: Users,
-      used: stats.studentCount,
-      limit: 2000,
-      unit: "students",
-      color: "bg-primary-500",
-      alert: false,
-    },
-    {
-      title: "Staff Profiles",
-      icon: Users,
-      used: stats.staffCount,
-      limit: 200,
-      unit: "staff",
-      color: "bg-emerald-500",
-      alert: false,
-    },
-    {
-      title: "Invoices Generated",
-      icon: FileText,
-      used: stats.invoiceCount,
-      limit: 5000,
-      unit: "invoices",
-      color: "bg-amber-500",
-      alert: stats.invoiceCount > 4500,
-      alertText: `Only ${5000 - stats.invoiceCount} invoices remaining`
-    },
-    {
-      title: "Cloud Storage",
-      icon: Cloud,
-      used: 0,
-      limit: 50,
-      unit: "GB (Not tracked)",
-      color: "bg-indigo-500",
-      alert: false,
-    }
+  // No plan quotas are configured in the system yet, so limits are null (shown as "No limit set") rather than invented numbers.
+  const metrics: Metric[] = [
+    { title: "Student Profiles", icon: Users, used: stats.studentCount, limit: null, unit: "students", color: "bg-primary-500", alert: false, note: `${stats.activeStudentCount.toLocaleString()} active` },
+    { title: "Staff Profiles", icon: Users, used: stats.staffCount, limit: null, unit: "staff", color: "bg-emerald-500", alert: false },
+    { title: "User Accounts", icon: HardDrive, used: stats.userCount, limit: null, unit: "users", color: "bg-indigo-500", alert: false },
+    { title: "Fee Invoices (Finance)", icon: FileText, used: stats.invoiceCount, limit: null, unit: "invoices", color: "bg-amber-500", alert: false },
   ];
 
   return (
@@ -59,12 +31,12 @@ export default function UsageClient({ stats }: UsageClientProps) {
       
       <div>
          <h2 className="text-xl font-black text-slate-800 mb-2">Usage & Quotas</h2>
-         <p className="text-sm font-medium text-slate-500">Track your current billing cycle usage against your plan limits.</p>
+         <p className="text-sm font-medium text-slate-500">Live counts for your school. No plan quotas are configured yet.</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
          {metrics.map((metric, idx) => {
-            const percentage = Math.min(100, (metric.used / metric.limit) * 100);
+            const percentage = metric.limit ? Math.min(100, (metric.used / metric.limit) * 100) : 0;
             const Icon = metric.icon;
             
             return (
@@ -86,10 +58,10 @@ export default function UsageClient({ stats }: UsageClientProps) {
                   
                   <div className="mb-2 flex justify-between items-end">
                      <div className="text-3xl font-black text-slate-800">
-                        {metric.used.toLocaleString()} <span className="text-sm font-bold text-slate-400">/ {metric.limit.toLocaleString()} {metric.unit}</span>
+                        {metric.used.toLocaleString()} <span className="text-sm font-bold text-slate-400">{metric.limit ? `/ ${metric.limit.toLocaleString()} ` : ""}{metric.unit}</span>
                      </div>
                      <div className="text-sm font-bold text-slate-500">
-                        {percentage.toFixed(1)}%
+                        {metric.limit ? `${percentage.toFixed(1)}%` : (metric.note || "No limit set")}
                      </div>
                   </div>
                   

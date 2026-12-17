@@ -2,138 +2,120 @@
 
 import prisma from "@/lib/prisma";
 import { requireTenantId } from "@/lib/tenant";
-
-export async function getSecurityOverview() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const authConfig = await getAuthConfig();
-  const policiesConfig = await getPoliciesConfig();
-  
-  const logsCount = await prisma.auditLog.count({
-    where: { tenantId: DEFAULT_TENANT_ID, action: { contains: "LOGIN" } }
-  });
-  const policiesCount = await prisma.securityPolicy.count({
-    where: { tenantId: DEFAULT_TENANT_ID }
-  });
-
-  // simple mock calculation for score
-  let score = 50;
-  if (authConfig.mfaEnabled) score += 20;
-  if (policiesConfig.ipWhitelist) score += 10;
-  if (policiesConfig.deviceTrust) score += 10;
-  if (policiesCount > 0) score += 10;
-
-  return {
-    score,
-    mfaEnabled: authConfig.mfaEnabled,
-    activeSessionsCount: logsCount,
-    issues: score < 100 ? 2 : 0
-  };
-}
+import { stampUpdate, audit } from "@/lib/ownership";
+import { requireAdminActor, errorMessage, readPolicy, writePolicy } from "@/app/dashboard/administration/security/_lib/admin";
 
 async function getConfigValue(name: string, defaultValue: boolean): Promise<boolean> {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
+  const tenantId = await requireTenantId();
+  const policy = await readPolicy(tenantId, name);
   if (!policy) return defaultValue;
   return policy.status === "Active";
 }
 
-async function setConfigValue(name: string, value: boolean) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
-  
-  const status = value ? "Active" : "Inactive";
-  
-  if (policy) {
-    await prisma.securityPolicy.update({
-      where: { id: policy.id },
-      data: { status }
-    });
-  } else {
-    await prisma.securityPolicy.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        name,
-        status,
-        scope: "TenantConfig"
-      }
-    });
-  }
+export async function getSecurityOverview() {
+  const tenantId = await requireTenantId();
+  const [authConfig, policiesConfig, logsCount, policiesCount] = await Promise.all([
+    getAuthConfig(),
+    getPoliciesConfig(),
+    prisma.auditLog.count({ where: { tenantId, action: { contains: "LOGIN", mode: "insensitive" } } }),
+    prisma.securityPolicy.count({ where: { tenantId } }),
+  ]);
+  const checks = [authConfig.mfaEnabled, policiesConfig.ipWhitelist, policiesConfig.deviceTrust, policiesCount > 0];
+  const passed = checks.filter(Boolean).length;
+  return {
+    score: Math.round((passed / checks.length) * 100),
+    mfaEnabled: authConfig.mfaEnabled,
+    activeSessionsCount: logsCount,
+    issues: checks.length - passed,
+  };
 }
 
 export async function getAuthConfig() {
   const [mfaEnabled, googleSso, microsoftSso] = await Promise.all([
     getConfigValue("AUTH_MFA_ENABLED", false),
     getConfigValue("AUTH_SSO_GOOGLE", false),
-    getConfigValue("AUTH_SSO_MICROSOFT", false)
+    getConfigValue("AUTH_SSO_MICROSOFT", false),
   ]);
-  
   return { mfaEnabled, googleSso, microsoftSso };
 }
 
-export async function saveAuthConfig(config: any) {
-  if (config.mfaEnabled !== undefined) await setConfigValue("AUTH_MFA_ENABLED", config.mfaEnabled);
-  if (config.googleSso !== undefined) await setConfigValue("AUTH_SSO_GOOGLE", config.googleSso);
-  if (config.microsoftSso !== undefined) await setConfigValue("AUTH_SSO_MICROSOFT", config.microsoftSso);
+export async function saveAuthConfig(config: { mfaEnabled?: boolean; googleSso?: boolean; microsoftSso?: boolean }) {
+  const actor = await requireAdminActor();
+  const on = (v: boolean) => ({ status: v ? ("Active" as const) : ("Inactive" as const) });
+  if (config.mfaEnabled !== undefined) await writePolicy(actor, "AUTH_MFA_ENABLED", on(!!config.mfaEnabled));
+  if (config.googleSso !== undefined) await writePolicy(actor, "AUTH_SSO_GOOGLE", on(!!config.googleSso));
+  if (config.microsoftSso !== undefined) await writePolicy(actor, "AUTH_SSO_MICROSOFT", on(!!config.microsoftSso));
   return getAuthConfig();
 }
 
 export async function getPoliciesConfig() {
   const [ipWhitelist, deviceTrust] = await Promise.all([
     getConfigValue("POLICY_IP_WHITELIST", false),
-    getConfigValue("POLICY_DEVICE_TRUST", false)
+    getConfigValue("POLICY_DEVICE_TRUST", false),
   ]);
-  
   return { ipWhitelist, deviceTrust };
 }
 
-export async function savePoliciesConfig(config: any) {
-  if (config.ipWhitelist !== undefined) await setConfigValue("POLICY_IP_WHITELIST", config.ipWhitelist);
-  if (config.deviceTrust !== undefined) await setConfigValue("POLICY_DEVICE_TRUST", config.deviceTrust);
+export async function savePoliciesConfig(config: { ipWhitelist?: boolean; deviceTrust?: boolean }) {
+  const actor = await requireAdminActor();
+  const on = (v: boolean) => ({ status: v ? ("Active" as const) : ("Inactive" as const) });
+  if (config.ipWhitelist !== undefined) await writePolicy(actor, "POLICY_IP_WHITELIST", on(!!config.ipWhitelist));
+  if (config.deviceTrust !== undefined) await writePolicy(actor, "POLICY_DEVICE_TRUST", on(!!config.deviceTrust));
   return getPoliciesConfig();
 }
 
+/** Sign-in events recorded in this school's audit log (the app keeps no server-side session store). */
 export async function getRecentSessions() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const logs = await prisma.auditLog.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
+  const tenantId = await requireTenantId();
+  return prisma.auditLog.findMany({
+    where: {
+      tenantId,
+      OR: [
+        { action: { contains: "LOGIN", mode: "insensitive" } },
+        { action: { contains: "SIGN_IN", mode: "insensitive" } },
+        { action: { contains: "LOGOUT", mode: "insensitive" } },
+      ],
+    },
     orderBy: { createdAt: "desc" },
-    take: 20,
-    include: { user: true }
+    take: 50,
+    include: { user: { select: { id: true, email: true } } },
   });
-  return logs;
 }
 
 export async function getPrivacyRequests() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const requests = await prisma.accessRequest.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    include: { user: true },
+  const tenantId = await requireTenantId();
+  return prisma.accessRequest.findMany({
+    where: { tenantId },
+    include: { user: { select: { id: true, email: true } } },
     orderBy: { createdAt: "desc" },
-    take: 10
+    take: 50,
   });
-  return requests;
 }
 
-export async function handlePrivacyRequest(id: string, action: string) {
-  // Update the request status
-  const status = ["approve", "APPROVED", "RESOLVE", "EXPORT", "DELETE"].includes(action) ? "APPROVED" : "REJECTED";
-  await prisma.accessRequest.update({
-    where: { id },
-    data: { status }
-  });
-  return { success: true };
+export async function handlePrivacyRequest(id: string, action: string): Promise<{ success: boolean; error?: string; status?: string }> {
+  try {
+    const actor = await requireAdminActor();
+    const row = await prisma.accessRequest.findFirst({ where: { id, tenantId: actor.tenantId } });
+    if (!row) return { success: false, error: "Request not found." };
+    if (row.status !== "PENDING") return { success: false, error: `This request is already ${String(row.status).toLowerCase()}.` };
+    const status = ["approve", "APPROVED", "RESOLVE", "EXPORT", "DELETE"].includes(action) ? ("APPROVED" as const) : ("REJECTED" as const);
+    await prisma.accessRequest.updateMany({
+      where: { id, tenantId: actor.tenantId, status: "PENDING" },
+      data: { status, resolvedAt: new Date(), ...stampUpdate(actor) },
+    });
+    await audit(actor, status === "APPROVED" ? "APPROVE" : "REJECT", "AccessRequest", id, { action });
+    return { success: true, status };
+  } catch (e) {
+    return { success: false, error: errorMessage(e, "Could not update the request.") };
+  }
 }
 
 export async function getSecurityAuditLogs() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
   return prisma.auditLog.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    include: { user: true },
+    where: { tenantId },
+    include: { user: { select: { id: true, email: true } } },
     orderBy: { createdAt: "desc" },
-    take: 50
+    take: 100,
   });
 }

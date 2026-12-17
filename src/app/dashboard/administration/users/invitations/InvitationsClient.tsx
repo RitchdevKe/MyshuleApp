@@ -11,19 +11,29 @@ export default function InvitationsClient({ initialInvitations, roles }: { initi
   const [showModal, setShowModal] = useState(false);
   const [email, setEmail] = useState("");
   const [roleId, setRoleId] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
 
   const handleCreate = async () => {
-    if (!email || !roleId) return;
-    await createInvitation({ email, roleId });
-    setShowModal(false);
-    setEmail("");
-    setRoleId("");
+    if (!email.trim() || !roleId) { setError("Email and role are required."); return; }
+    setError("");
+    startTransition(async () => {
+      const res: any = await createInvitation({ email, roleId });
+      if (!res?.success) { setError(res?.error || "Failed to record invitation."); return; }
+      setNotice(`Invitation recorded for ${res.invitation.email} (expires ${new Date(res.invitation.expiresAt).toLocaleDateString()}). No email was sent: no email gateway is configured, so share the sign-up details with them directly.`);
+      setShowModal(false);
+      setEmail("");
+      setRoleId("");
+      router.refresh();
+    });
   };
 
   const handleAction = async (action: 'resend' | 'revoke', id: string) => {
     startTransition(async () => {
-      if (action === 'resend') await resendInvitation(id);
-      if (action === 'revoke') await revokeInvitation(id);
+      if (action === 'revoke' && !window.confirm("Revoke this invitation?")) return;
+      const res: any = action === 'resend' ? await resendInvitation(id) : await revokeInvitation(id);
+      setNotice(res?.success ? (action === 'resend' ? "Invitation renewed for 7 more days (not emailed - no gateway configured)." : "Invitation revoked.") : res?.error || "Action failed.");
       router.refresh();
     });
   };
@@ -33,13 +43,14 @@ export default function InvitationsClient({ initialInvitations, roles }: { initi
       <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
          <div className="flex items-center gap-2 w-full md:w-auto relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input type="text" placeholder="Search invitations..." className="w-full md:w-80 pl-9 pr-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
+            <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search invitations..." className="w-full md:w-80 pl-9 pr-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
          </div>
-         <button onClick={() => setShowModal(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
+         <button onClick={() => { setError(""); setShowModal(true); }} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
             <Plus className="w-4 h-4" />
-            Send Invite
+            Invite User
          </button>
       </div>
+      {notice && <p className="px-6 pt-4 text-sm font-bold text-emerald-700">{notice}</p>}
 
       <div className="overflow-x-auto relative">
         <table className={`w-full text-left border-collapse transition-opacity ${isPending ? 'opacity-50 pointer-events-none' : ''}`}>
@@ -53,7 +64,7 @@ export default function InvitationsClient({ initialInvitations, roles }: { initi
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {initialInvitations.map((inv) => (
+            {initialInvitations.filter((i) => !query || i.email.toLowerCase().includes(query.toLowerCase())).map((inv) => (
               <tr key={inv.id} className="hover:bg-slate-50/50 transition-colors">
                 <td className="py-4 px-6">
                    <div className="flex items-center gap-3">
@@ -74,7 +85,7 @@ export default function InvitationsClient({ initialInvitations, roles }: { initi
                      inv.status === 'ACCEPTED' ? 'bg-emerald-100 text-emerald-700' : 
                      inv.status === 'PENDING' ? 'bg-amber-100 text-amber-700' : 'bg-rose-100 text-rose-700'
                    }`}>
-                      {inv.status}
+                      {inv.status === 'PENDING' && new Date(inv.expiresAt) < new Date() ? 'EXPIRED' : inv.status}
                    </span>
                 </td>
                 <td className="py-4 px-6 text-right">
@@ -121,9 +132,11 @@ export default function InvitationsClient({ initialInvitations, roles }: { initi
                 </select>
               </div>
             </div>
+            <p className="px-6 text-xs text-slate-500">No email gateway is configured: the invitation is recorded here and you share the details with the person yourself.</p>
+            {error && <p role="alert" className="px-6 pt-2 text-sm font-bold text-rose-600">{error}</p>}
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">
               <button onClick={() => setShowModal(false)} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-xl">Cancel</button>
-              <button onClick={handleCreate} disabled={!email || !roleId} className="px-5 py-2.5 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-sm disabled:opacity-50">Send Invite</button>
+              <button onClick={handleCreate} disabled={!email || !roleId || isPending} className="px-5 py-2.5 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-sm disabled:opacity-50">{isPending ? "Saving..." : "Record Invitation"}</button>
             </div>
           </div>
         </div>

@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Link as LinkIcon, CreditCard, MessageSquare, BookOpen, ExternalLink, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { togglePaymentGateway, toggleCommunicationIntegration, toggleLMSIntegration } from "./actions";
 
 export default function IntegrationsClient({ paymentGateways }: { paymentGateways: any[] }) {
   const [isPending, startTransition] = useTransition();
+  const router = useRouter();
+  const [notice, setNotice] = React.useState<{ ok: boolean; text: string } | null>(null);
 
   const getPaymentStatus = (name: string) => {
     const gateway = paymentGateways?.find(g => g.providerName === name);
@@ -15,13 +18,16 @@ export default function IntegrationsClient({ paymentGateways }: { paymentGateway
   const handleToggle = (category: string, name: string, currentStatus: string) => {
     startTransition(async () => {
       const newActive = currentStatus !== "Connected";
+      let r: { success: boolean; message: string } | undefined;
       if (category === "Payment Gateways") {
-        await togglePaymentGateway(name, newActive);
+        r = await togglePaymentGateway(name, newActive);
       } else if (category === "Communication") {
-        await toggleCommunicationIntegration(name, newActive);
+        r = await toggleCommunicationIntegration(name, newActive);
       } else if (category === "Learning Management") {
-        await toggleLMSIntegration(name, newActive);
+        r = await toggleLMSIntegration(name, newActive);
       }
+      if (r) setNotice({ ok: r.success, text: r.message });
+      if (r?.success) router.refresh();
     });
   };
 
@@ -61,11 +67,11 @@ export default function IntegrationsClient({ paymentGateways }: { paymentGateway
             <h2 className="text-xl font-black text-slate-800">Integrations</h2>
             <p className="text-sm font-medium text-slate-500 mt-1">Connect MyShuleApp with your favorite third-party tools.</p>
          </div>
-         <button className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
-            Browse Directory
-         </button>
       </div>
 
+      {notice && (
+        <div className={`mx-6 mt-4 px-4 py-2 rounded-xl text-sm font-bold ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{notice.text}</div>
+      )}
       <div className="p-6 space-y-8">
          {integrations.map((section, idx) => {
             const SectionIcon = section.icon;

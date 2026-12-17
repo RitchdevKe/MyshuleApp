@@ -3,9 +3,30 @@
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { requireTenantId } from "@/lib/tenant";
-import { getSession } from "@/lib/auth";
+import { getActor, stampCreate, stampUpdate, audit, type Actor } from "@/lib/ownership";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ADMIN_ROLE_RE = /admin|owner|principal/i;
+const INVITE_DAYS = 7;
+
+/**
+ * Every mutating action in this file requires the signed-in user to hold an admin role
+ * (System Admin / School Owner / Principal) in the current school. Checked against the DB,
+ * not only the session cookie, so a revoked role takes effect immediately.
+ */
+async function adminActor(): Promise<{ actor: Actor; error?: undefined } | { actor?: undefined; error: string }> {
+  const actor = await getActor();
+  const membership = await prisma.tenantUser.findUnique({
+    where: { userId_tenantId: { userId: actor.userId, tenantId: actor.tenantId } },
+    include: { role: { select: { name: true } } },
+  });
+  if (!membership || !ADMIN_ROLE_RE.test(membership.role.name)) {
+    return { error: "Only school administrators can manage users and access." };
+  }
+  return { actor };
+}
 
 // =====================================
 // OVERVIEW
@@ -15,6 +36,7 @@ export async function getUserOverviewStats() {
   const users = await prisma.user.findMany({
     where: { tenantUsers: { some: { tenantId } } },
     include: { tenantUsers: { where: { tenantId }, include: { role: true } } },
+    orderBy: { createdAt: "desc" },
   });
 
   const total = users.length;
@@ -50,8 +72,6 @@ export async function getAllUsers() {
 // =====================================
 // USERS
 // =====================================
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 function revalidateUsers() {
   revalidatePath("/dashboard/registration/school-structure/users");
   revalidatePath("/dashboard/administration/users");
@@ -64,6 +84,7 @@ export async function getAssignableRoles() {
 }
 
 async function checkRoleAndBranch(tenantId: string, roleId: string, branchId?: string | null) {
+  if (!roleId) return "Select a role.";
   const role = await prisma.role.findFirst({ where: { id: roleId, OR: [{ tenantId }, { tenantId: null }] }, select: { id: true } });
   if (!role) return "Select a valid role.";
   if (branchId) {
@@ -82,7 +103,10 @@ function temporaryPassword() {
 
 export async function createUser(data: { email: string; roleId: string; branchId?: string }) {
   try {
-    const tenantId = await requireTenantId();
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const tenantId = actor.tenantId;
     const email = String(data.email || "").trim().toLowerCase();
     if (!EMAIL_RE.test(email)) return { success: false, error: "Enter a valid email address." };
     const invalid = await checkRoleAndBranch(tenantId, data.roleId, data.branchId);
@@ -99,7 +123,7 @@ export async function createUser(data: { email: string; roleId: string; branchId
     if (existing) {
       // Existing account (e.g. a staff member of another branch/school): just grant access here.
       await prisma.tenantUser.create({
-        data: { userId: existing.id, tenantId, roleId: data.roleId, branchId: data.branchId || null },
+        data: { userId: existing.id, tenantId, roleId: data.roleId, branchId: data.branchId || null, ...stampCreate(actor) },
       });
       userId = existing.id;
     } else {
@@ -109,15 +133,13 @@ export async function createUser(data: { email: string; roleId: string; branchId
           email,
           passwordHash: await bcrypt.hash(tempPassword, 10),
           status: "ACTIVE",
-          tenantUsers: { create: { tenantId, roleId: data.roleId, branchId: data.branchId || null } },
+          tenantUsers: { create: { tenantId, roleId: data.roleId, branchId: data.branchId || null, ...stampCreate(actor) } },
         },
       });
       userId = user.id;
     }
 
-    await prisma.auditLog.create({
-      data: { tenantId, userId, action: existing ? "User Access Granted" : "User Created", entityName: "User" },
-    });
+    await audit(actor, existing ? "User Access Granted" : "User Created", "User", userId, { email, roleId: data.roleId });
 
     revalidateUsers();
     return { success: true, userId, tempPassword, linkedExisting: !!existing };
@@ -129,7 +151,10 @@ export async function createUser(data: { email: string; roleId: string; branchId
 
 export async function updateUserAccess(userId: string, data: { roleId: string; branchId?: string | null }) {
   try {
-    const tenantId = await requireTenantId();
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const tenantId = actor.tenantId;
     const invalid = await checkRoleAndBranch(tenantId, data.roleId, data.branchId);
     if (invalid) return { success: false, error: invalid };
     const membership = await prisma.tenantUser.findUnique({
@@ -137,14 +162,17 @@ export async function updateUserAccess(userId: string, data: { roleId: string; b
       include: { role: true },
     });
     if (!membership) return { success: false, error: "User not found in this school." };
-    if (membership.roleId !== data.roleId && (await isLastAdmin(tenantId, membership.roleId, membership.role.name))) {
-      return { success: false, error: "This is the only System Admin. Give another user that role first." };
+    if (membership.roleId !== data.roleId) {
+      if (userId === actor.userId) return { success: false, error: "You cannot change your own role. Ask another administrator." };
+      if (await isLastAdmin(tenantId, membership.roleId, membership.role.name)) {
+        return { success: false, error: "This is the only System Admin. Give another user that role first." };
+      }
     }
-    await prisma.tenantUser.update({
-      where: { id: membership.id },
-      data: { roleId: data.roleId, branchId: data.branchId || null },
+    await prisma.tenantUser.updateMany({
+      where: { id: membership.id, tenantId },
+      data: { roleId: data.roleId, branchId: data.branchId || null, ...stampUpdate(actor) },
     });
-    await prisma.auditLog.create({ data: { tenantId, userId, action: "User Access Changed", entityName: "User" } });
+    await audit(actor, "User Access Changed", "User", userId, { fromRoleId: membership.roleId, toRoleId: data.roleId });
     revalidateUsers();
     return { success: true };
   } catch (error: any) {
@@ -168,9 +196,11 @@ async function isLastAdmin(tenantId: string, roleId: string, roleName: string) {
 
 export async function deleteUser(userId: string) {
   try {
-    const tenantId = await requireTenantId();
-    const session = await getSession();
-    if (session?.userId === userId) return { success: false, error: "You cannot remove your own access." };
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const tenantId = actor.tenantId;
+    if (actor.userId === userId) return { success: false, error: "You cannot remove your own access." };
     const membership = await prisma.tenantUser.findUnique({
       where: { userId_tenantId: { userId, tenantId } },
       include: { role: true },
@@ -180,8 +210,8 @@ export async function deleteUser(userId: string) {
       return { success: false, error: "You cannot remove the only System Admin." };
     }
     // Removes access to this school only; the account and its history are kept.
-    await prisma.tenantUser.delete({ where: { id: membership.id } });
-    await prisma.auditLog.create({ data: { tenantId, userId, action: "User Access Removed", entityName: "User" } });
+    await prisma.tenantUser.deleteMany({ where: { id: membership.id, tenantId } });
+    await audit(actor, "User Access Removed", "User", userId, { roleId: membership.roleId });
     revalidateUsers();
     return { success: true };
   } catch (error: any) {
@@ -194,131 +224,217 @@ export async function deleteUser(userId: string) {
 // GROUPS
 // =====================================
 export async function getGroups() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
   return await prisma.userGroup.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
+    where: { tenantId },
     include: { _count: { select: { members: true } } },
     orderBy: { name: "asc" }
   });
 }
 
-export async function createGroup(data: { name: string; description: string }) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const group = await prisma.userGroup.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      name: data.name,
-      description: data.description,
-    }
+async function groupNameTaken(tenantId: string, name: string, exceptId?: string) {
+  const dup = await prisma.userGroup.findFirst({
+    where: { tenantId, name: { equals: name, mode: "insensitive" }, ...(exceptId ? { NOT: { id: exceptId } } : {}) },
+    select: { id: true },
   });
-  revalidatePath("/dashboard/administration/users/groups");
-  return { success: true, group };
+  return !!dup;
+}
+
+export async function createGroup(data: { name: string; description: string }) {
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const name = String(data.name || "").trim();
+    if (name.length < 2) return { success: false, error: "Group name must be at least 2 characters." };
+    if (await groupNameTaken(actor.tenantId, name)) return { success: false, error: "A group with that name already exists." };
+    const group = await prisma.userGroup.create({
+      data: { tenantId: actor.tenantId, ...stampCreate(actor), name, description: String(data.description || "").trim() || null },
+      include: { _count: { select: { members: true } } },
+    });
+    await audit(actor, "CREATE", "UserGroup", group.id, { name });
+    revalidatePath("/dashboard/administration/users/groups");
+    return { success: true, group };
+  } catch (error) {
+    console.error("createGroup error:", error);
+    return { success: false, error: "Failed to create group." };
+  }
 }
 
 export async function deleteGroup(groupId: string) {
-  await prisma.userGroup.delete({
-    where: { id: groupId }
-  });
-  revalidatePath("/dashboard/administration/users/groups");
-  return { success: true };
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const res = await prisma.userGroup.deleteMany({ where: { id: groupId, tenantId: actor.tenantId } });
+    if (!res.count) return { success: false, error: "Group not found." };
+    await audit(actor, "DELETE", "UserGroup", groupId);
+    revalidatePath("/dashboard/administration/users/groups");
+    return { success: true };
+  } catch (error) {
+    console.error("deleteGroup error:", error);
+    return { success: false, error: "Failed to delete group." };
+  }
 }
 
 export async function updateGroup(groupId: string, data: { name: string; description?: string }) {
-  const group = await prisma.userGroup.update({
-    where: { id: groupId },
-    data: {
-      name: data.name,
-      description: data.description,
-    }
-  });
-  revalidatePath("/dashboard/administration/users/groups");
-  return { success: true, group };
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const name = String(data.name || "").trim();
+    if (name.length < 2) return { success: false, error: "Group name must be at least 2 characters." };
+    if (await groupNameTaken(actor.tenantId, name, groupId)) return { success: false, error: "A group with that name already exists." };
+    const res = await prisma.userGroup.updateMany({
+      where: { id: groupId, tenantId: actor.tenantId },
+      data: { name, description: String(data.description || "").trim() || null, ...stampUpdate(actor) },
+    });
+    if (!res.count) return { success: false, error: "Group not found." };
+    await audit(actor, "UPDATE", "UserGroup", groupId, { name });
+    revalidatePath("/dashboard/administration/users/groups");
+    return { success: true };
+  } catch (error) {
+    console.error("updateGroup error:", error);
+    return { success: false, error: "Failed to update group." };
+  }
 }
 
 // =====================================
 // INVITATIONS
+// There is no email gateway: invitations are recorded and must be shared by the admin manually.
 // =====================================
 export async function getInvitations() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
   return await prisma.userInvitation.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
+    where: { tenantId },
     include: { role: true },
     orderBy: { sentAt: "desc" }
   });
 }
 
 export async function createInvitation(data: { email: string; roleId: string }) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const invitation = await prisma.userInvitation.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      email: data.email,
-      roleId: data.roleId,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 days
-    }
-  });
-  
-  revalidatePath("/dashboard/administration/users/invitations");
-  return { success: true, invitation };
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const tenantId = actor.tenantId;
+    const email = String(data.email || "").trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) return { success: false, error: "Enter a valid email address." };
+    const invalid = await checkRoleAndBranch(tenantId, data.roleId);
+    if (invalid) return { success: false, error: invalid };
+    const member = await prisma.tenantUser.findFirst({ where: { tenantId, user: { email } }, select: { id: true } });
+    if (member) return { success: false, error: "That person already has access to this school." };
+    const pending = await prisma.userInvitation.findFirst({
+      where: { tenantId, email, status: "PENDING", expiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (pending) return { success: false, error: "There is already a pending invitation for that email. Use Resend instead." };
+    const invitation = await prisma.userInvitation.create({
+      data: {
+        tenantId,
+        ...stampCreate(actor),
+        email,
+        roleId: data.roleId,
+        expiresAt: new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000),
+      },
+      include: { role: true },
+    });
+    await audit(actor, "CREATE", "UserInvitation", invitation.id, { email, roleId: data.roleId, emailed: false });
+    revalidatePath("/dashboard/administration/users/invitations");
+    return { success: true, invitation };
+  } catch (error) {
+    console.error("createInvitation error:", error);
+    return { success: false, error: "Failed to record invitation." };
+  }
 }
 
 export async function revokeInvitation(invitationId: string) {
-  await prisma.userInvitation.update({
-    where: { id: invitationId },
-    data: { status: "REVOKED" }
-  });
-  revalidatePath("/dashboard/administration/users/invitations");
-  return { success: true };
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const res = await prisma.userInvitation.updateMany({
+      where: { id: invitationId, tenantId: actor.tenantId, status: "PENDING" },
+      data: { status: "REVOKED", ...stampUpdate(actor) },
+    });
+    if (!res.count) return { success: false, error: "Invitation not found or no longer pending." };
+    await audit(actor, "REVOKE", "UserInvitation", invitationId);
+    revalidatePath("/dashboard/administration/users/invitations");
+    return { success: true };
+  } catch (error) {
+    console.error("revokeInvitation error:", error);
+    return { success: false, error: "Failed to revoke invitation." };
+  }
 }
 
 export async function resendInvitation(invitationId: string) {
-  await prisma.userInvitation.update({
-    where: { id: invitationId },
-    data: { sentAt: new Date(), expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) }
-  });
-  revalidatePath("/dashboard/administration/users/invitations");
-  return { success: true };
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    // No email gateway: "resend" renews the expiry date; the admin shares the invite manually.
+    const res = await prisma.userInvitation.updateMany({
+      where: { id: invitationId, tenantId: actor.tenantId, status: "PENDING" },
+      data: { sentAt: new Date(), expiresAt: new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000), ...stampUpdate(actor) },
+    });
+    if (!res.count) return { success: false, error: "Invitation not found or no longer pending." };
+    await audit(actor, "RENEW", "UserInvitation", invitationId, { emailed: false });
+    revalidatePath("/dashboard/administration/users/invitations");
+    return { success: true };
+  } catch (error) {
+    console.error("resendInvitation error:", error);
+    return { success: false, error: "Failed to renew invitation." };
+  }
 }
 
 // =====================================
 // ACCESS REQUESTS
 // =====================================
 export async function getAccessRequests() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
   return await prisma.accessRequest.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    include: { user: { include: { tenantUsers: { include: { role: true } } } } },
+    where: { tenantId },
+    include: { user: { select: { email: true, tenantUsers: { where: { tenantId }, include: { role: true } } } } },
     orderBy: { createdAt: "desc" }
   });
 }
 
+async function resolveRequest(requestId: string, status: "APPROVED" | "REJECTED") {
+  try {
+    const gate = await adminActor();
+    if (gate.error) return { success: false, error: gate.error };
+    const actor = gate.actor!;
+    const res = await prisma.accessRequest.updateMany({
+      where: { id: requestId, tenantId: actor.tenantId, status: "PENDING" },
+      data: { status, resolvedAt: new Date(), ...stampUpdate(actor) },
+    });
+    if (!res.count) return { success: false, error: "Request not found or already resolved." };
+    await audit(actor, status === "APPROVED" ? "APPROVE" : "REJECT", "AccessRequest", requestId);
+    revalidatePath("/dashboard/administration/users/requests");
+    return { success: true };
+  } catch (error) {
+    console.error("resolveRequest error:", error);
+    return { success: false, error: "Failed to update request." };
+  }
+}
+
 export async function approveRequest(requestId: string) {
-  await prisma.accessRequest.update({
-    where: { id: requestId },
-    data: { status: "APPROVED", resolvedAt: new Date() }
-  });
-  revalidatePath("/dashboard/administration/users/requests");
-  return { success: true };
+  return resolveRequest(requestId, "APPROVED");
 }
 
 export async function rejectRequest(requestId: string) {
-  await prisma.accessRequest.update({
-    where: { id: requestId },
-    data: { status: "REJECTED", resolvedAt: new Date() }
-  });
-  revalidatePath("/dashboard/administration/users/requests");
-  return { success: true };
+  return resolveRequest(requestId, "REJECTED");
 }
 
 // =====================================
 // ACTIVITY LOGS
 // =====================================
 export async function getActivityLogs() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
+  const tenantId = await requireTenantId();
   return await prisma.auditLog.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    include: { user: true },
+    where: { tenantId },
+    include: { user: { select: { id: true, email: true } } },
     orderBy: { createdAt: "desc" },
-    take: 50
+    take: 100
   });
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Search, Plus, ArrowRight } from "lucide-react";
 import { createRule, toggleRuleStatus } from "@/app/actions/rolesAndPermissions";
 
@@ -13,22 +14,32 @@ type Rule = {
 };
 
 export default function RulesClient({ initialRules }: { initialRules: Rule[] }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [formError, setFormError] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({ trigger: "", action: "", approver: "" });
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
     startTransition(async () => {
-      await createRule(formData);
+      const res = await createRule(formData);
+      if (!res.success) return setFormError(res.error || "Could not save.");
       setIsModalOpen(false);
       setFormData({ trigger: "", action: "", approver: "" });
+      setNotice({ ok: true, text: "Rule created." });
+      router.refresh();
     });
   };
 
   const handleToggle = (id: string, currentStatus: string) => {
     startTransition(async () => {
-      await toggleRuleStatus(id, currentStatus);
+      const res = await toggleRuleStatus(id, currentStatus);
+      if (!res.success) return setNotice({ ok: false, text: res.error || "Could not update." });
+      setNotice({ ok: true, text: `Rule ${currentStatus === "Active" ? "deactivated" : "activated"}.` });
+      router.refresh();
     });
   };
 
@@ -48,6 +59,7 @@ export default function RulesClient({ initialRules }: { initialRules: Rule[] }) 
             Create Rule
          </button>
       </div>
+      {notice && (<div className={`mx-6 mt-4 px-4 py-3 rounded-xl text-sm font-medium ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{notice.text}</div>)}
 
       <div className="p-6">
          <div className="grid grid-cols-1 gap-4">
@@ -103,6 +115,7 @@ export default function RulesClient({ initialRules }: { initialRules: Rule[] }) 
               Create New Rule
             </div>
             <form onSubmit={handleCreate} className="p-5 flex flex-col gap-4">
+              {formError && <p className="text-xs font-medium text-rose-600">{formError}</p>}
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1">Trigger (Who)</label>
                 <input required type="text" value={formData.trigger} onChange={e => setFormData({...formData, trigger: e.target.value})} className="w-full px-4 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" placeholder="e.g., Teacher, Bursar" />

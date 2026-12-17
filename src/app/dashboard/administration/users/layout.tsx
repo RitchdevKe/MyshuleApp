@@ -27,10 +27,10 @@ export default function UsersLayout({ children }: { children: React.ReactNode })
             <p className="text-sm text-slate-500 font-medium mt-1">Central identity management for all staff, parents, and students.</p>
           </div>
           <div className="flex gap-3">
-            <button className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
+            <Link href="/dashboard/administration/users/invitations" className="flex items-center gap-2 px-4 py-2.5 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
               <Plus className="w-4 h-4" />
               Invite Users
-            </button>
+            </Link>
           </div>
         </div>
 

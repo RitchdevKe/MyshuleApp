@@ -1,8 +1,8 @@
 import React from "react";
 import AuditClient from "./AuditClient";
-import { getActivityLogs } from "@/app/actions/userManagement";
+import { getRoleAuditLogs } from "@/app/actions/rolesAndPermissions";
 
 export default async function AuditPage() {
-  const auditLogs = await getActivityLogs();
+  const auditLogs = await getRoleAuditLogs();
   return <AuditClient initialLogs={auditLogs} />;
 }

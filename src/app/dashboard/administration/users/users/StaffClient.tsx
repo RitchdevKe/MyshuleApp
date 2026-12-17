@@ -17,23 +17,28 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [jobTitle, setJobTitle] = useState("");
-  const [department, setDepartment] = useState<"ACADEMIC" | "ADMINISTRATION" | "FINANCE" | "SUPPORT">("ACADEMIC");
+  const [department, setDepartment] = useState<string>("ACADEMICS");
   const [employeeNumber, setEmployeeNumber] = useState("");
   const [roleId, setRoleId] = useState("");
 
   const [showEdit, setShowEdit] = useState(false);
   const [editStaffId, setEditStaffId] = useState("");
 
+  const [formError, setFormError] = useState("");
+  const [tempPassword, setTempPassword] = useState<{ email: string; password: string } | null>(null);
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
     setShowToast(true);
-    setTimeout(() => setShowToast(false), 3000);
+    setTimeout(() => setShowToast(false), 4000);
   };
 
   const handleAdd = () => {
-    if (!firstName || !lastName || !email || !roleId) return;
+    if (!firstName || !lastName || !email || !roleId) { setFormError("First name, last name, email and role are required."); return; }
+    setFormError("");
     startTransition(async () => {
-      await createStaff({ firstName, lastName, email, jobTitle, department, employeeNumber, roleId });
+      const res: any = await createStaff({ firstName, lastName, email, jobTitle, department, employeeNumber, roleId });
+      if (!res?.success) { setFormError(res?.error || "Failed to create staff member."); return; }
+      if (res.tempPassword) setTempPassword({ email: email.trim().toLowerCase(), password: res.tempPassword });
       setShowAdd(false);
       setFirstName("");
       setLastName("");
@@ -55,20 +60,24 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
     setDepartment(staff.department);
     setEmployeeNumber(staff.employeeNumber);
     setRoleId(staff.user?.tenantUsers?.[0]?.roleId || "");
+    setFormError("");
     setShowEdit(true);
   };
 
   const handleEdit = () => {
-    if (!firstName || !lastName) return;
+    if (!firstName || !lastName) { setFormError("First and last name are required."); return; }
+    setFormError("");
     startTransition(async () => {
-      await updateStaff(editStaffId, { firstName, lastName, jobTitle, department, employeeNumber });
+      const res: any = await updateStaff(editStaffId, { firstName, lastName, jobTitle, department, employeeNumber });
+      if (!res?.success) { setFormError(res?.error || "Failed to update staff member."); return; }
       if (roleId) {
          // handle role update if we had user access, but mostly updateStaff deals with staff.
          // user email update is complex, skipping email update for now
          // update role via changeUserRole if role changed
          const staff = staffMembers.find(s => s.id === editStaffId);
          if (staff?.userId && staff.user?.tenantUsers?.[0]?.roleId !== roleId) {
-            await changeUserRole(staff.userId, roleId);
+            const r: any = await changeUserRole(staff.userId, roleId);
+            if (!r?.success) { setFormError(r?.error || "Details saved, but the role could not be changed."); router.refresh(); return; }
          }
       }
       setShowEdit(false);
@@ -85,8 +94,8 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
 
   const handleSuspend = (id: string) => {
     startTransition(async () => {
-      await suspendStaff(id);
-      triggerToast("Staff member suspended");
+      const res: any = await suspendStaff(id);
+      triggerToast(res?.success ? "Staff member suspended" : res?.error || "Failed to suspend staff member");
       router.refresh();
     });
   };
@@ -94,8 +103,8 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
   const handleRoleChange = (userId: string, newRoleId: string) => {
     if (!userId || !newRoleId) return;
     startTransition(async () => {
-      await changeUserRole(userId, newRoleId);
-      triggerToast("User role updated successfully");
+      const res: any = await changeUserRole(userId, newRoleId);
+      triggerToast(res?.success ? "User role updated successfully" : res?.error || "Failed to change role");
       router.refresh();
     });
   };
@@ -103,6 +112,15 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
   return (
     <div className="p-6 md:p-8">
       {/* Toast Notification */}
+      {tempPassword && (
+        <div className="mb-6 bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start justify-between gap-4">
+          <div className="text-sm text-amber-900">
+            <p className="font-bold">Account created for {tempPassword.email}. No email was sent (no email gateway configured).</p>
+            <p>Share this one-time temporary password securely: <code className="font-mono font-bold bg-white px-2 py-0.5 rounded">{tempPassword.password}</code></p>
+          </div>
+          <button onClick={() => setTempPassword(null)} className="text-xs font-bold text-amber-700 hover:underline">Dismiss</button>
+        </div>
+      )}
       {showToast && (
         <div className="fixed bottom-4 right-4 z-50 animate-in slide-in-from-bottom-5 fade-in duration-300">
           <div className="bg-slate-800 text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-3">
@@ -123,7 +141,7 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
           </div>
         </div>
         <button 
-          onClick={() => setShowAdd(true)}
+          onClick={() => { setFormError(""); setShowAdd(true); }}
           className="flex items-center gap-2 bg-slate-800 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm hover:bg-slate-700 transition-colors"
         >
           <Plus className="w-4 h-4" /> Add Staff Member
@@ -255,9 +273,9 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Department</label>
                   <select value={department} onChange={(e) => setDepartment(e.target.value as any)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-medium focus:outline-none focus:border-purple-500 focus:bg-white">
-                    <option value="ACADEMIC">Academic</option>
+                    <option value="ACADEMICS">Academics</option>
                     <option value="ADMINISTRATION">Administration</option>
-                    <option value="FINANCE">Finance</option>
+                    <option value="TRANSPORT">Transport</option><option value="KITCHEN">Kitchen</option>
                     <option value="SUPPORT">Support</option>
                   </select>
                 </div>
@@ -271,9 +289,10 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
               </div>
 
             </div>
+            {formError && <p role="alert" className="px-6 pb-2 text-sm font-bold text-rose-600">{formError}</p>}
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">
               <button onClick={() => setShowAdd(false)} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-xl">Cancel</button>
-              <button onClick={handleAdd} disabled={isPending || !firstName || !email || !roleId} className="px-5 py-2.5 text-sm font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-sm disabled:opacity-50">Create Staff Profile</button>
+              <button onClick={handleAdd} disabled={isPending || !firstName || !email || !roleId} className="px-5 py-2.5 text-sm font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-sm disabled:opacity-50">{isPending ? "Saving..." : "Create Staff Profile"}</button>
             </div>
           </div>
         </div>
@@ -320,9 +339,9 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">Department</label>
                   <select value={department} onChange={(e) => setDepartment(e.target.value as any)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-medium focus:outline-none focus:border-purple-500 focus:bg-white">
-                    <option value="ACADEMIC">Academic</option>
+                    <option value="ACADEMICS">Academics</option>
                     <option value="ADMINISTRATION">Administration</option>
-                    <option value="FINANCE">Finance</option>
+                    <option value="TRANSPORT">Transport</option><option value="KITCHEN">Kitchen</option>
                     <option value="SUPPORT">Support</option>
                   </select>
                 </div>
@@ -336,9 +355,10 @@ export default function StaffClient({ staffMembers, roles }: { staffMembers: any
               </div>
 
             </div>
+            {formError && <p role="alert" className="px-6 pb-2 text-sm font-bold text-rose-600">{formError}</p>}
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">
               <button onClick={() => setShowEdit(false)} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-xl">Cancel</button>
-              <button onClick={handleEdit} disabled={isPending || !firstName} className="px-5 py-2.5 text-sm font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-sm disabled:opacity-50">Save Changes</button>
+              <button onClick={handleEdit} disabled={isPending || !firstName} className="px-5 py-2.5 text-sm font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-sm disabled:opacity-50">{isPending ? "Saving..." : "Save Changes"}</button>
             </div>
           </div>
         </div>

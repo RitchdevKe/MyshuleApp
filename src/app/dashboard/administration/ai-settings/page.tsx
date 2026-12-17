@@ -1,26 +1,22 @@
 import React from "react";
 import AISettingsClient from "./ai-settings-client";
 import prisma from "@/lib/prisma";
+import { requireTenantId } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
 export default async function AISettingsPage() {
-  const user = await prisma.user.findFirst({
-    where: { role: { name: "SUPER_ADMIN" } },
-    include: { tenant: true }
-  });
-
-  if (!user) return <div>Unauthorized</div>;
+  const tenantId = await requireTenantId();
 
   const logs = await prisma.aIAuditLog.findMany({
-    where: { tenantId: user.tenantId },
+    where: { tenantId: tenantId },
     orderBy: { createdAt: "desc" },
     take: 50,
-    include: { user: { select: { firstName: true, lastName: true } } }
+    include: { user: { select: { email: true } } }
   });
 
   const kbDocs = await prisma.aIKnowledgeBase.findMany({
-    where: { tenantId: user.tenantId },
+    where: { tenantId: tenantId },
     orderBy: { createdAt: "desc" },
   });
 

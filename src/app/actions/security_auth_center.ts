@@ -2,72 +2,20 @@
 
 import prisma from "@/lib/prisma";
 import { requireTenantId } from "@/lib/tenant";
+import { requireAdminActor, errorMessage, readPolicy, writePolicy } from "@/app/dashboard/administration/security/_lib/admin";
 
 async function getConfigValue(name: string, defaultValue: boolean): Promise<boolean> {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
+  const tenantId = await requireTenantId();
+  const policy = await readPolicy(tenantId, name);
   if (!policy) return defaultValue;
   return policy.status === "Active";
 }
 
 async function getConfigStringValue(name: string, defaultValue: string): Promise<string> {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
+  const tenantId = await requireTenantId();
+  const policy = await readPolicy(tenantId, name);
   if (!policy) return defaultValue;
   return policy.description || defaultValue;
-}
-
-async function setConfigValue(name: string, value: boolean) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
-  
-  const status = value ? "Active" : "Inactive";
-  
-  if (policy) {
-    await prisma.securityPolicy.update({
-      where: { id: policy.id },
-      data: { status }
-    });
-  } else {
-    await prisma.securityPolicy.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        name,
-        status,
-        scope: "TenantConfig"
-      }
-    });
-  }
-}
-
-async function setConfigStringValue(name: string, value: string) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const policy = await prisma.securityPolicy.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, name }
-  });
-  
-  if (policy) {
-    await prisma.securityPolicy.update({
-      where: { id: policy.id },
-      data: { description: value, status: "Active" }
-    });
-  } else {
-    await prisma.securityPolicy.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        name,
-        status: "Active",
-        description: value,
-        scope: "TenantConfig"
-      }
-    });
-  }
 }
 
 export async function getAuthCenterConfig() {
@@ -75,53 +23,62 @@ export async function getAuthCenterConfig() {
     getConfigValue("AUTH_MFA_ENABLED", false),
     getConfigValue("AUTH_SSO_GOOGLE", false),
     getConfigValue("AUTH_SSO_MICROSOFT", false),
-    getConfigStringValue("AUTH_PASSWORD_LENGTH", "12")
+    getConfigStringValue("AUTH_PASSWORD_LENGTH", "12"),
   ]);
-  
   return { mfaEnabled, googleSso, microsoftSso, passwordLength };
 }
 
-export async function saveAuthCenterConfig(config: any) {
-  if (config.mfaEnabled !== undefined) await setConfigValue("AUTH_MFA_ENABLED", config.mfaEnabled);
-  if (config.googleSso !== undefined) await setConfigValue("AUTH_SSO_GOOGLE", config.googleSso);
-  if (config.microsoftSso !== undefined) await setConfigValue("AUTH_SSO_MICROSOFT", config.microsoftSso);
-  if (config.passwordLength !== undefined) await setConfigStringValue("AUTH_PASSWORD_LENGTH", config.passwordLength.toString());
-  
-  return getAuthCenterConfig();
+export async function saveAuthCenterConfig(config: {
+  mfaEnabled?: boolean;
+  googleSso?: boolean;
+  microsoftSso?: boolean;
+  passwordLength?: string | number;
+}): Promise<{ success: boolean; error?: string; config?: Awaited<ReturnType<typeof getAuthCenterConfig>> }> {
+  try {
+    const actor = await requireAdminActor();
+    if (config.passwordLength !== undefined) {
+      const n = Number(config.passwordLength);
+      if (!Number.isInteger(n) || n < 8 || n > 64) return { success: false, error: "Minimum password length must be a whole number from 8 to 64." };
+    }
+    const on = (v: boolean) => ({ status: v ? ("Active" as const) : ("Inactive" as const) });
+    if (config.mfaEnabled !== undefined) await writePolicy(actor, "AUTH_MFA_ENABLED", on(!!config.mfaEnabled));
+    if (config.googleSso !== undefined) await writePolicy(actor, "AUTH_SSO_GOOGLE", on(!!config.googleSso));
+    if (config.microsoftSso !== undefined) await writePolicy(actor, "AUTH_SSO_MICROSOFT", on(!!config.microsoftSso));
+    if (config.passwordLength !== undefined)
+      await writePolicy(actor, "AUTH_PASSWORD_LENGTH", { status: "Active", description: String(Number(config.passwordLength)) });
+    return { success: true, config: await getAuthCenterConfig() };
+  } catch (e) {
+    return { success: false, error: errorMessage(e, "Could not save the authentication settings.") };
+  }
 }
 
+/** Security posture from this school's saved settings (no invented numbers). */
 export async function getCenterSecurityOverview() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const activePolicies = await prisma.securityPolicy.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID, status: "Active" }
-  });
-  
-  const policyNames = activePolicies.map(p => p.name);
-  
-  const mfaEnabled = policyNames.includes("AUTH_MFA_ENABLED");
-  const backupHealthy = policyNames.includes("SYSTEM_BACKUP_HEALTHY");
-  const ipWhitelist = policyNames.includes("POLICY_IP_WHITELIST");
-  const deviceTrust = policyNames.includes("POLICY_DEVICE_TRUST");
-  const passwordLength = activePolicies.find(p => p.name === "AUTH_PASSWORD_LENGTH");
-  
-  let score = 0;
-  let issues = 0;
-  
-  if (mfaEnabled) score += 25; else issues += 1;
-  if (backupHealthy) score += 25; else issues += 1;
-  if (ipWhitelist) score += 20; else issues += 1;
-  if (deviceTrust) score += 20; else issues += 1;
-  
-  if (passwordLength && parseInt(passwordLength.description || "0") >= 12) {
-    score += 10;
-  } else {
-    issues += 1;
-  }
-  
+  const tenantId = await requireTenantId();
+  const [activePolicies, adminCount, userCount] = await Promise.all([
+    prisma.securityPolicy.findMany({ where: { tenantId, status: "Active" } }),
+    prisma.tenantUser.count({ where: { tenantId, role: { name: { contains: "admin", mode: "insensitive" } } } }),
+    prisma.tenantUser.count({ where: { tenantId } }),
+  ]);
+  const names = new Set(activePolicies.map((p) => p.name));
+  const passwordLength = activePolicies.find((p) => p.name === "AUTH_PASSWORD_LENGTH");
+  const mfaEnabled = names.has("AUTH_MFA_ENABLED");
+  const checks = [
+    { label: "Multi-factor authentication", ok: mfaEnabled },
+    { label: "Minimum password length of 12+", ok: !!passwordLength && parseInt(passwordLength.description || "0") >= 12 },
+    { label: "IP allow-list", ok: names.has("POLICY_IP_WHITELIST") },
+    { label: "Device trust", ok: names.has("POLICY_DEVICE_TRUST") },
+    { label: "More than one administrator", ok: adminCount > 1 },
+  ];
+  const passed = checks.filter((c) => c.ok).length;
   return {
-    score,
-    issues,
+    score: Math.round((passed / checks.length) * 100),
+    issues: checks.length - passed,
+    checks,
     mfaEnabled,
-    backupHealthy
+    adminCount,
+    userCount,
+    // Kept for older callers; there is no backup monitor, so this is never claimed.
+    backupHealthy: false,
   };
 }

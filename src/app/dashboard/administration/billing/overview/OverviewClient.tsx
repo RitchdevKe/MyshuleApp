@@ -3,6 +3,7 @@
 import React, { useTransition } from "react";
 import { CreditCard, CheckCircle2, AlertCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 
 interface OverviewClientProps {
   subscriptions: any[];
@@ -30,17 +31,17 @@ export default function OverviewClient({ subscriptions, studentCount, totalModul
             <div className="text-xs font-black uppercase tracking-widest text-primary-300 mb-2">Current Plan</div>
             <h2 className="text-4xl font-black mb-2">{planName}</h2>
             <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
-              <CheckCircle2 className="w-4 h-4" /> Active • Renews Oct 31, 2026
+              <CheckCircle2 className="w-4 h-4" /> Active
             </div>
           </div>
           
           <div className="flex flex-col gap-2 w-full md:w-auto">
-            <button className="bg-secondary-500 hover:bg-secondary-600 text-white font-bold py-2.5 px-6 rounded-xl transition-colors shadow-sm shadow-secondary-500/20">
-              Upgrade Plan
-            </button>
-            <button className="bg-primary-950/50 hover:bg-primary-900 border border-primary-700 text-primary-200 font-bold py-2.5 px-6 rounded-xl transition-colors">
+            <Link href="/dashboard/administration/billing/plan" className="text-center bg-secondary-500 hover:bg-secondary-600 text-white font-bold py-2.5 px-6 rounded-xl transition-colors shadow-sm shadow-secondary-500/20">
+              Change Plan
+            </Link>
+            <Link href="/dashboard/administration/subscription/payment-methods" className="text-center bg-primary-950/50 hover:bg-primary-900 border border-primary-700 text-primary-200 font-bold py-2.5 px-6 rounded-xl transition-colors">
               Manage Payment Method
-            </button>
+            </Link>
           </div>
         </div>
       </div>
@@ -54,10 +55,10 @@ export default function OverviewClient({ subscriptions, studentCount, totalModul
             <div>
               <div className="flex justify-between text-xs font-bold text-slate-700 mb-2">
                 <span>Student Profiles</span>
-                <span>{studentCount} / 2,000</span>
+                <span>{studentCount.toLocaleString()} <span className="text-slate-400">(no limit set)</span></span>
               </div>
               <div className="w-full bg-slate-100 rounded-full h-2.5">
-                <div className="bg-primary-500 h-2.5 rounded-full" style={{ width: `${Math.min(100, (studentCount / 2000) * 100)}%` }}></div>
+                <div className="bg-primary-500 h-2.5 rounded-full" style={{ width: studentCount > 0 ? "100%" : "0%" }}></div>
               </div>
             </div>
             
@@ -101,11 +102,7 @@ export default function OverviewClient({ subscriptions, studentCount, totalModul
             {subscriptions.length === 0 && (
               <div className="text-sm text-slate-500">No active modules found.</div>
             )}
-            
-            <div className="flex items-center justify-between p-3 bg-white border border-slate-100 rounded-xl shadow-sm opacity-60 grayscale">
-              <span className="font-bold text-slate-500 text-sm flex items-center gap-2">Alumni Network <span className="text-[10px] bg-slate-100 px-1 rounded uppercase">Add-on</span></span>
-              <button className="text-[10px] font-black uppercase tracking-wider text-primary-600 bg-primary-50 px-2 py-1 rounded hover:bg-primary-100 transition-colors">Activate</button>
-            </div>
+            <Link href="/dashboard/administration/billing/modules" className="block text-center text-xs font-black uppercase tracking-wider text-primary-600 bg-primary-50 px-2 py-2 rounded-xl hover:bg-primary-100">Browse modules</Link>
           </div>
         </div>
       </div>

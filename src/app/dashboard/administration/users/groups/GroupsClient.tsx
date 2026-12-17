@@ -13,12 +13,18 @@ export default function GroupsClient({ initialGroups }: { initialGroups: any[] }
   const [description, setDescription] = useState("");
 
   const [showEditModal, setShowEditModal] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
   const [editGroup, setEditGroup] = useState<{id: string, name: string, description: string} | null>(null);
 
   const handleCreate = () => {
-    if (!name) return;
+    if (!name.trim()) { setError("Group name is required."); return; }
+    setError("");
     startTransition(async () => {
-      await createGroup({ name, description });
+      const res: any = await createGroup({ name, description });
+      if (!res?.success) { setError(res?.error || "Failed to create group."); return; }
+      setNotice("Group created.");
       setShowModal(false);
       setName("");
       setDescription("");
@@ -27,9 +33,12 @@ export default function GroupsClient({ initialGroups }: { initialGroups: any[] }
   };
 
   const handleEdit = () => {
-    if (!editGroup || !editGroup.name) return;
+    if (!editGroup || !editGroup.name.trim()) { setError("Group name is required."); return; }
+    setError("");
     startTransition(async () => {
-      await updateGroup(editGroup.id, { name: editGroup.name, description: editGroup.description });
+      const res: any = await updateGroup(editGroup.id, { name: editGroup.name, description: editGroup.description });
+      if (!res?.success) { setError(res?.error || "Failed to update group."); return; }
+      setNotice("Group updated.");
       setShowEditModal(false);
       setEditGroup(null);
       router.refresh();
@@ -37,8 +46,10 @@ export default function GroupsClient({ initialGroups }: { initialGroups: any[] }
   };
 
   const handleDelete = async (id: string) => {
+    if (!window.confirm("Delete this group? Its member list will be removed.")) return;
     startTransition(async () => {
-      await deleteGroup(id);
+      const res: any = await deleteGroup(id);
+      setNotice(res?.success ? "Group deleted." : res?.error || "Failed to delete group.");
       router.refresh();
     });
   };
@@ -48,16 +59,17 @@ export default function GroupsClient({ initialGroups }: { initialGroups: any[] }
       <div className="p-5 border-b border-slate-200/60 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50/50">
          <div className="flex items-center gap-2 w-full md:w-auto relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input type="text" placeholder="Search groups..." className="w-full md:w-80 pl-9 pr-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
+            <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search groups..." className="w-full md:w-80 pl-9 pr-4 py-2 bg-white border border-slate-200/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-900" />
          </div>
-         <button onClick={() => setShowModal(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
+         <button onClick={() => { setError(""); setShowModal(true); }} className="flex items-center gap-2 px-4 py-2 bg-primary-900 hover:bg-primary-800 text-white rounded-xl font-bold text-sm transition-all shadow-sm shadow-primary-900/20">
             <Plus className="w-4 h-4" />
             Create Group
          </button>
       </div>
 
       <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-         {initialGroups.map((group) => (
+         {notice && <p className="col-span-1 md:col-span-2 text-sm font-bold text-emerald-700">{notice}</p>}
+         {initialGroups.filter((g) => !query || `${g.name} ${g.description || ""}`.toLowerCase().includes(query.toLowerCase())).map((group) => (
             <div key={group.id} className={`border border-slate-200 p-5 rounded-2xl transition-all group ${isPending ? 'opacity-50 pointer-events-none' : 'hover:border-primary-400 hover:shadow-md'}`}>
                <div className="flex justify-between items-start mb-3">
                   <div className="p-2.5 rounded-xl bg-primary-50 text-primary-600">
@@ -76,7 +88,7 @@ export default function GroupsClient({ initialGroups }: { initialGroups: any[] }
                   </div>
                   <div className="flex gap-2">
                      <button onClick={() => {
-                       setEditGroup({ id: group.id, name: group.name, description: group.description || "" });
+                       setError(""); setEditGroup({ id: group.id, name: group.name, description: group.description || "" });
                        setShowEditModal(true);
                      }} className="p-2 text-slate-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
                         <Edit className="w-4 h-4" />
@@ -111,6 +123,7 @@ export default function GroupsClient({ initialGroups }: { initialGroups: any[] }
                 <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-medium focus:outline-none focus:border-primary-500 focus:bg-white"></textarea>
               </div>
             </div>
+            {error && <p role="alert" className="px-6 pb-2 text-sm font-bold text-rose-600">{error}</p>}
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">
               <button onClick={() => setShowModal(false)} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-xl">Cancel</button>
               <button onClick={handleCreate} disabled={!name || isPending} className="px-5 py-2.5 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-sm disabled:opacity-50">Save Group</button>
@@ -135,6 +148,7 @@ export default function GroupsClient({ initialGroups }: { initialGroups: any[] }
                 <textarea value={editGroup.description} onChange={(e) => setEditGroup({...editGroup, description: e.target.value})} rows={3} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-medium focus:outline-none focus:border-primary-500 focus:bg-white"></textarea>
               </div>
             </div>
+            {error && <p role="alert" className="px-6 pb-2 text-sm font-bold text-rose-600">{error}</p>}
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">
               <button onClick={() => { setShowEditModal(false); setEditGroup(null); }} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-xl">Cancel</button>
               <button onClick={handleEdit} disabled={!editGroup.name || isPending} className="px-5 py-2.5 text-sm font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-sm disabled:opacity-50">Update Group</button>

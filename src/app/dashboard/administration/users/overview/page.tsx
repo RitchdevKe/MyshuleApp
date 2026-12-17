@@ -1,5 +1,6 @@
 import React from "react";
-import { Users, UserCheck, UserX, ShieldAlert, MoreHorizontal, Mail, Shield } from "lucide-react";
+import Link from "next/link";
+import { Users, UserCheck, UserX, ShieldAlert, Shield } from "lucide-react";
 import { getUserOverviewStats } from "@/app/actions/userManagement";
 
 export default async function OverviewPage() {
@@ -13,16 +14,13 @@ export default async function OverviewPage() {
             { label: "Total Users", value: stats.total.toLocaleString(), icon: Users, color: "text-primary-600", bg: "bg-primary-50" },
             { label: "Active Users", value: stats.active.toLocaleString(), icon: UserCheck, color: "text-emerald-600", bg: "bg-emerald-50" },
             { label: "Suspended", value: stats.suspended.toLocaleString(), icon: UserX, color: "text-rose-600", bg: "bg-rose-50" },
-            { label: "Pending Requests", value: stats.pendingRequests.toLocaleString(), icon: ShieldAlert, color: "text-amber-600", bg: "bg-amber-50" },
+            { label: "Pending Invitations", value: stats.pendingRequests.toLocaleString(), icon: ShieldAlert, color: "text-amber-600", bg: "bg-amber-50" },
          ].map((stat, i) => (
             <div key={i} className="bg-white/80 backdrop-blur-xl border border-slate-200/80 p-5 rounded-3xl shadow-sm hover:shadow-md transition-all group">
                <div className="flex justify-between items-start mb-4">
                   <div className={`p-3 rounded-2xl ${stat.bg} ${stat.color} transition-transform group-hover:scale-110 group-hover:rotate-3`}>
                      <stat.icon className="w-5 h-5" />
                   </div>
-                  <button className="text-slate-400 hover:text-slate-600 transition-colors p-1">
-                     <MoreHorizontal className="w-4 h-4" />
-                  </button>
                </div>
                <h3 className="text-slate-500 font-bold text-sm mb-1">{stat.label}</h3>
                <div className="text-2xl font-black text-slate-800 tracking-tight">{stat.value}</div>
@@ -34,7 +32,7 @@ export default async function OverviewPage() {
       <div className="bg-white/80 backdrop-blur-xl border border-slate-200/80 rounded-3xl shadow-sm overflow-hidden">
          <div className="p-6 border-b border-slate-100/60 bg-slate-50/50 flex justify-between items-center">
             <h3 className="font-bold text-slate-800">Recent Users Directory</h3>
-            <button className="text-primary-600 hover:text-primary-700 text-sm font-bold">View All</button>
+            <Link href="/dashboard/registration/school-structure/users" className="text-primary-600 hover:text-primary-700 text-sm font-bold">View All</Link>
          </div>
          <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">

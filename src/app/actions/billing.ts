@@ -1,163 +1,124 @@
 "use server";
 
+/**
+ * Platform (SaaS) subscription billing for the signed-in school.
+ *
+ * This is NOT school fee billing: nothing here may create or change fee Invoice / Payment rows
+ * or ledger entries. Fee invoicing and receipting live in Finance (src/app/actions/finance.ts).
+ * There is no platform invoice table yet, so platform invoices are reported honestly as "none".
+ */
+
 import prisma from "@/lib/prisma";
+import { revalidatePath } from "next/cache";
+import { getSession } from "@/lib/auth";
+import { getActor, stampCreate, stampUpdate, audit } from "@/lib/ownership";
 import { requireTenantId } from "@/lib/tenant";
 
+const PLANS = ["Free", "Professional", "Business", "Enterprise"];
+
+/** Every billing mutation requires an admin role (Admin / System Admin / SUPER_ADMIN). */
+async function requireAdminActor() {
+  const session = await getSession();
+  if (!session?.roleName || !/admin/i.test(session.roleName)) {
+    throw new Error("Only school administrators can change billing settings.");
+  }
+  return getActor();
+}
+
 export async function getBillingOverview() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const tenant = await prisma.tenant.findUnique({
-    where: { id: DEFAULT_TENANT_ID }
-  });
-
-  const subscriptions = await prisma.tenantSubscription.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    include: { module: true },
-  });
-
-  const studentCount = await prisma.student.count({
-    where: { tenantId: DEFAULT_TENANT_ID },
-  });
-
-  // Get total modules in the system
-  const totalModulesCount = await prisma.systemModule.count();
-
+  const tenantId = await requireTenantId();
+  const [tenant, subscriptions, studentCount, totalModulesCount] = await Promise.all([
+    prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true, subscriptionPlan: true } }),
+    prisma.tenantSubscription.findMany({ where: { tenantId, status: "ACTIVE" }, include: { module: true } }),
+    prisma.student.count({ where: { tenantId } }),
+    prisma.systemModule.count(),
+  ]);
   return { subscriptions, studentCount, totalModulesCount, tenant };
 }
 
-export async function getInvoices() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const invoices = await prisma.invoice.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-    orderBy: { issueDate: 'desc' },
-  });
-  return invoices;
+/** Platform subscription invoices. There is no platform-invoice table yet, so this is always empty (never fee invoices). */
+export async function getInvoices(): Promise<{ id: string; invoiceNumber: string; issueDate: Date; totalAmount: number; status: string }[]> {
+  await requireTenantId();
+  return [];
 }
 
 export async function getModuleSubscriptions() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const allModules = await prisma.systemModule.findMany({
-    orderBy: { name: 'asc' },
-  });
-  const subscriptions = await prisma.tenantSubscription.findMany({
-    where: { tenantId: DEFAULT_TENANT_ID },
-  });
+  const tenantId = await requireTenantId();
+  const [allModules, subscriptions] = await Promise.all([
+    prisma.systemModule.findMany({ orderBy: { name: "asc" } }),
+    prisma.tenantSubscription.findMany({ where: { tenantId } }),
+  ]);
   return { allModules, subscriptions };
 }
 
 export async function getUsageStats() {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const studentCount = await prisma.student.count({
-    where: { tenantId: DEFAULT_TENANT_ID },
-  });
-  const staffCount = await prisma.staff.count({
-    where: { tenantId: DEFAULT_TENANT_ID },
-  });
-  const invoiceCount = await prisma.invoice.count({
-    where: { tenantId: DEFAULT_TENANT_ID },
-  });
-  return { studentCount, staffCount, invoiceCount };
+  const tenantId = await requireTenantId();
+  const [studentCount, activeStudentCount, staffCount, userCount, invoiceCount] = await Promise.all([
+    prisma.student.count({ where: { tenantId } }),
+    prisma.student.count({ where: { tenantId, status: "ACTIVE" } }),
+    prisma.staff.count({ where: { tenantId } }),
+    prisma.tenantUser.count({ where: { tenantId } }),
+    prisma.invoice.count({ where: { tenantId } }), // read-only: fee invoices raised in Finance
+  ]);
+  return { studentCount, activeStudentCount, staffCount, userCount, invoiceCount };
 }
 
 export async function updatePlan(planName: string) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  await prisma.tenant.update({
-    where: { id: DEFAULT_TENANT_ID },
-    data: { subscriptionPlan: planName }
-  });
-  
-  return { success: true, planName, message: `Successfully changed plan to ${planName}` };
+  if (!PLANS.includes(planName)) return { success: false, planName, message: "Unknown plan." };
+  try {
+    const actor = await requireAdminActor();
+    const before = await prisma.tenant.findUnique({ where: { id: actor.tenantId }, select: { subscriptionPlan: true } });
+    await prisma.tenant.update({ where: { id: actor.tenantId }, data: { subscriptionPlan: planName } });
+    await audit(actor, "UPDATE", "Tenant", actor.tenantId, { subscriptionPlan: { from: before?.subscriptionPlan, to: planName } });
+    revalidatePath("/dashboard/administration/billing", "layout");
+    revalidatePath("/dashboard/administration/subscription", "layout");
+    return { success: true, planName, message: `Plan changed to ${planName}. No charge was made: platform billing is arranged with the MY SHULE team.` };
+  } catch (e: any) {
+    return { success: false, planName, message: e?.message || "Could not change the plan." };
+  }
 }
 
 export async function activateModule(moduleId: string) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const existingSub = await prisma.tenantSubscription.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, moduleId }
-  });
-
-  if (!existingSub) {
-    await prisma.tenantSubscription.create({
-      data: {
-        tenantId: DEFAULT_TENANT_ID,
-        moduleId,
-        status: 'ACTIVE'
+  try {
+    const actor = await requireAdminActor();
+    const mod = await prisma.systemModule.findUnique({ where: { id: moduleId }, select: { id: true, name: true } });
+    if (!mod) return { success: false, message: "Module not found." };
+    const existing = await prisma.tenantSubscription.findFirst({ where: { tenantId: actor.tenantId, moduleId } });
+    if (existing) {
+      if (existing.status !== "ACTIVE") {
+        await prisma.tenantSubscription.updateMany({
+          where: { id: existing.id, tenantId: actor.tenantId },
+          data: { status: "ACTIVE", ...stampUpdate(actor) },
+        });
+        await audit(actor, "UPDATE", "TenantSubscription", existing.id, { module: mod.name, status: "ACTIVE" });
       }
-    });
+    } else {
+      const row = await prisma.tenantSubscription.create({
+        data: { tenantId: actor.tenantId, moduleId, status: "ACTIVE", ...stampCreate(actor) },
+      });
+      await audit(actor, "CREATE", "TenantSubscription", row.id, { module: mod.name });
+    }
+    revalidatePath("/dashboard/administration/billing", "layout");
+    return { success: true, message: `${mod.name} activated.` };
+  } catch (e: any) {
+    return { success: false, message: e?.message || "Could not activate the module." };
   }
-  
-  return { success: true };
 }
 
 export async function deactivateModule(moduleId: string) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const existingSub = await prisma.tenantSubscription.findFirst({
-    where: { tenantId: DEFAULT_TENANT_ID, moduleId }
-  });
-
-  if (existingSub) {
-    await prisma.tenantSubscription.delete({
-      where: { id: existingSub.id }
-    });
-  }
-  
-  return { success: true };
-}
-
-export async function createInvoice(data: any) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const invoiceNumber = `INV-${Date.now()}`;
-  await prisma.invoice.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      studentId: data.studentId,
-      academicTermId: data.academicTermId,
-      invoiceNumber,
-      dueDate: new Date(data.dueDate),
-      subTotal: parseFloat(data.amount),
-      totalAmount: parseFloat(data.amount),
-      balanceDue: parseFloat(data.amount),
-      status: 'UNPAID',
+  try {
+    const actor = await requireAdminActor();
+    const mod = await prisma.systemModule.findUnique({ where: { id: moduleId }, select: { name: true, isMandatory: true } });
+    if (!mod) return { success: false, message: "Module not found." };
+    if (mod.isMandatory) return { success: false, message: `${mod.name} is a core module and cannot be deactivated.` };
+    const existing = await prisma.tenantSubscription.findFirst({ where: { tenantId: actor.tenantId, moduleId } });
+    if (existing) {
+      await prisma.tenantSubscription.deleteMany({ where: { id: existing.id, tenantId: actor.tenantId } });
+      await audit(actor, "DELETE", "TenantSubscription", existing.id, { module: mod.name });
     }
-  });
-  return { success: true };
-}
-
-export async function recordPayment(data: any) {
-  const DEFAULT_TENANT_ID = await requireTenantId();
-  const amount = parseFloat(data.amount);
-  
-  // 1. Create the Payment record
-  await prisma.payment.create({
-    data: {
-      tenantId: DEFAULT_TENANT_ID,
-      invoiceId: data.invoiceId,
-      receiptNumber: `RCPT-${Date.now()}`,
-      amount,
-      paymentDate: new Date(data.paymentDate),
-      method: data.method || 'CASH',
-      status: 'ALLOCATED',
-    }
-  });
-
-  // 2. Update the Invoice balance and status
-  const invoice = await prisma.invoice.findUnique({
-    where: { id: data.invoiceId }
-  });
-
-  if (invoice) {
-    const newAmountPaid = invoice.amountPaid + amount;
-    const newBalanceDue = invoice.totalAmount - newAmountPaid;
-    const newStatus = newBalanceDue <= 0 ? 'PAID' : (newAmountPaid > 0 ? 'PARTIAL' : 'UNPAID');
-
-    await prisma.invoice.update({
-      where: { id: data.invoiceId },
-      data: {
-        amountPaid: newAmountPaid,
-        balanceDue: newBalanceDue,
-        status: newStatus,
-      }
-    });
+    revalidatePath("/dashboard/administration/billing", "layout");
+    return { success: true, message: `${mod.name} deactivated.` };
+  } catch (e: any) {
+    return { success: false, message: e?.message || "Could not deactivate the module." };
   }
-
-  return { success: true };
 }
-

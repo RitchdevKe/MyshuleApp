@@ -8,13 +8,13 @@ import { useRouter } from "next/navigation";
 export default function UpgradesClient({ plans, currentPlan }: { plans: any[], currentPlan: string }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = React.useState<{ ok: boolean; text: string } | null>(null);
 
   const handleUpgrade = (planId: string) => {
     startTransition(async () => {
-      await upgradePlan(planId);
-      router.refresh();
-      // Use toast instead of alert in real implementation
-      console.log("Plan selected successfully");
+      const r = await upgradePlan(planId);
+      setNotice({ ok: r.success, text: r.message });
+      if (r.success) router.refresh();
     });
   };
 
@@ -27,6 +27,9 @@ export default function UpgradesClient({ plans, currentPlan }: { plans: any[], c
         </p>
       </div>
 
+      {notice && (
+        <div className={`max-w-2xl mx-auto px-4 py-2 rounded-xl text-sm font-bold text-center ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{notice.text}</div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 items-start">
         {plans.map((plan) => {
           const isCurrent = plan.name === currentPlan;
@@ -54,8 +57,14 @@ export default function UpgradesClient({ plans, currentPlan }: { plans: any[], c
               
               <h3 className="text-xl font-black text-slate-800">{plan.name}</h3>
               <div className="mt-4 flex items-baseline gap-1">
-                <span className="text-4xl font-black text-slate-900">${plan.price}</span>
-                <span className="text-sm font-bold text-slate-500">/mo</span>
+                {plan.price == null ? (
+                  <span className="text-lg font-black text-slate-500">Pricing on request</span>
+                ) : (
+                  <>
+                    <span className="text-4xl font-black text-slate-900">{plan.price}</span>
+                    <span className="text-sm font-bold text-slate-500">/mo</span>
+                  </>
+                )}
               </div>
               
               <div className="mt-8 flex-grow">

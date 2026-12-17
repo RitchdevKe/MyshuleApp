@@ -15,9 +15,9 @@ export default function AISettingsClient({ initialLogs, initialKb }: { initialLo
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      await addKnowledgeDocument(formData);
-      setFormData({ title: "", category: "Policy", content: "" });
-      alert("Document added to AI Knowledge Base");
+      const r = await addKnowledgeDocument(formData);
+      alert(r.message);
+      if (r.success) setFormData({ title: "", category: "Policy", content: "" });
     } catch (error: any) {
       alert(error.message);
     } finally {
@@ -27,8 +27,9 @@ export default function AISettingsClient({ initialLogs, initialKb }: { initialLo
 
   const handleDelete = async (id: string) => {
     try {
-      await deleteKnowledgeDocument(id);
-      alert("Document removed");
+      if (!confirm("Delete this document from the knowledge base?")) return;
+      const r = await deleteKnowledgeDocument(id);
+      alert(r.message);
     } catch (error) {
       alert("Failed to remove document");
     }
@@ -139,7 +140,7 @@ export default function AISettingsClient({ initialLogs, initialKb }: { initialLo
                 {initialLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap text-gray-500">{new Date(log.createdAt).toLocaleString()}</td>
-                    <td className="px-6 py-4 font-medium text-gray-900">{log.user.firstName} {log.user.lastName}</td>
+                    <td className="px-6 py-4 font-medium text-gray-900">{log.user?.email ?? "Unknown user"}</td>
                     <td className="px-6 py-4">
                       <span className={`px-2.5 py-1 rounded-full text-xs font-medium ${log.toolUsed ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-800'}`}>
                         {log.intent}

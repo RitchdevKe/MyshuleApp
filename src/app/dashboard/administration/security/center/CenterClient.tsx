@@ -32,18 +32,12 @@ export default function CenterClient({ overview, sessions }: { overview: any, se
         <div className="bg-slate-50/50 border border-slate-200/60 rounded-2xl p-6 shadow-sm">
           <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider mb-4">Security Checklist</h3>
           <div className="space-y-3">
-            <div className={`flex items-center gap-3 p-3 bg-white border ${overview.mfaEnabled ? 'border-emerald-100' : 'border-amber-200 shadow-sm shadow-amber-500/10'} rounded-xl`}>
-              <div className={`w-5 h-5 rounded-full ${overview.mfaEnabled ? 'bg-emerald-500' : 'bg-amber-500'} flex items-center justify-center text-white shrink-0`}>
-                {overview.mfaEnabled ? '✓' : '!'}
+            {(overview.checks || []).map((c: { label: string; ok: boolean }) => (
+              <div key={c.label} className={`flex items-center gap-3 p-3 bg-white border ${c.ok ? "border-emerald-100" : "border-amber-200 shadow-sm shadow-amber-500/10"} rounded-xl`}>
+                <div className={`w-5 h-5 rounded-full ${c.ok ? "bg-emerald-500" : "bg-amber-500"} flex items-center justify-center text-white shrink-0`}>{c.ok ? "✓" : "!"}</div>
+                <span className="text-sm font-bold text-slate-700">{c.label}</span>
               </div>
-              <span className="text-sm font-bold text-slate-700">MFA enabled for Administrators</span>
-            </div>
-            <div className={`flex items-center gap-3 p-3 bg-white border ${overview.backupHealthy ? 'border-emerald-100' : 'border-amber-200 shadow-sm shadow-amber-500/10'} rounded-xl`}>
-              <div className={`w-5 h-5 rounded-full ${overview.backupHealthy ? 'bg-emerald-500' : 'bg-amber-500'} flex items-center justify-center text-white shrink-0`}>
-                {overview.backupHealthy ? '✓' : '!'}
-              </div>
-              <span className="text-sm font-bold text-slate-700">System backup is healthy</span>
-            </div>
+            ))}
           </div>
         </div>
 

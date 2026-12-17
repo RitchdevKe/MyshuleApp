@@ -27,11 +27,13 @@ export default function ModulesClient({ allModules, subscriptions }: ModulesClie
   const router = useRouter();
   const [searchTerm, setSearchTerm] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const handleActivate = (moduleId: string) => {
     startTransition(async () => {
-      await activateModule(moduleId);
-      router.refresh();
+      const r = await activateModule(moduleId);
+      setNotice({ ok: r.success, text: r.message || "" });
+      if (r.success) router.refresh();
     });
   };
 
@@ -55,6 +57,9 @@ export default function ModulesClient({ allModules, subscriptions }: ModulesClie
          </div>
       </div>
 
+      {notice && (
+        <div className={`mx-6 mt-4 px-4 py-2 rounded-xl text-sm font-bold ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{notice.text}</div>
+      )}
       <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
          {filteredModules.map((mod) => {
             const isSubscribed = subscriptions.some(sub => sub.moduleId === mod.id);
@@ -94,8 +99,9 @@ export default function ModulesClient({ allModules, subscriptions }: ModulesClie
                        <button 
                           onClick={() => {
                             startTransition(async () => {
-                              await deactivateModule(mod.id);
-                              router.refresh();
+                              const r = await deactivateModule(mod.id);
+                              setNotice({ ok: r.success, text: r.message || "" });
+                              if (r.success) router.refresh();
                             });
                           }}
                           disabled={isPending || mod.isMandatory}

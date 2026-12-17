@@ -1,31 +1,22 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+/**
+ * Backup / export / import / archive are not implemented yet. These actions must not claim success:
+ * they report honestly that nothing was done. (Backups are taken at the database server level.)
+ */
 
 export async function triggerBackup() {
-  // Mock action for backup
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  revalidatePath('/dashboard/administration/system/data');
-  return { success: true, message: 'Backup created successfully' };
+  return { success: false, message: "Manual backup is not available from the app yet. Database backups are handled on the server by the MY SHULE team." };
 }
 
 export async function createExportJob() {
-  // Mock action for export
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  revalidatePath('/dashboard/administration/system/data');
-  return { success: true, message: 'Export job created successfully' };
+  return { success: false, message: "Bulk export is not available yet. Use the Export buttons on each module's list pages." };
 }
 
 export async function startImportWizard() {
-  // Mock action for import
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  revalidatePath('/dashboard/administration/system/data');
-  return { success: true, message: 'Import wizard started successfully' };
+  return { success: false, message: "The import wizard is not available yet. Use the import options in Registration." };
 }
 
 export async function archiveData() {
-  // Mock action for archiving data
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  revalidatePath('/dashboard/administration/system/data');
-  return { success: true, message: 'Data archived successfully' };
+  return { success: false, message: "Data archiving is not available yet. Nothing was archived." };
 }

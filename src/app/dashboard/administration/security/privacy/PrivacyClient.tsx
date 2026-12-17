@@ -3,19 +3,22 @@
 import React, { useState, useTransition } from "react";
 import { Database, FileText, Globe, Download, Trash2, CheckCircle2 } from "lucide-react";
 import { handlePrivacyRequest } from "@/app/actions/security";
-import { getPrivacySettings, savePrivacySetting } from "@/app/actions/security_privacy_sessions";
+import { savePrivacySetting } from "@/app/actions/security_privacy_sessions";
 import { useRouter } from "next/navigation";
 
 export default function PrivacyClient({ initialRequests, initialSettings }: { initialRequests: any[], initialSettings: any }) {
   const [retentionPeriod, setRetentionPeriod] = useState(initialSettings.retention || "5 Years");
-  const [tosUrl, setTosUrl] = useState(initialSettings.tosUrl || "https://example.com/tos");
-  const [privacyUrl, setPrivacyUrl] = useState(initialSettings.privacyUrl || "https://example.com/privacy");
+  const [tosUrl, setTosUrl] = useState(initialSettings.tosUrl || "");
+  const [privacyUrl, setPrivacyUrl] = useState(initialSettings.privacyUrl || "");
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const handleAction = (id: string, action: string) => {
     startTransition(async () => {
-      await handlePrivacyRequest(id, action);
+      const res = await handlePrivacyRequest(id, action);
+      if (!res.success) return setNotice({ ok: false, text: res.error || "Could not update the request." });
+      setNotice({ ok: true, text: `Request ${res.status === "APPROVED" ? "approved" : "rejected"}.` });
       router.refresh();
     });
   };
@@ -26,7 +29,9 @@ export default function PrivacyClient({ initialRequests, initialSettings }: { in
     if (newUrl && newUrl !== currentUrl) {
       startTransition(async () => {
         const policyName = type === "TOS" ? "PRIVACY_TOS_URL" : "PRIVACY_POLICY_URL";
-        await savePrivacySetting(policyName, newUrl);
+        const res = await savePrivacySetting(policyName, newUrl);
+        if (!res.success) return setNotice({ ok: false, text: res.error || "Could not save." });
+        setNotice({ ok: true, text: "Link saved." });
         if (type === "TOS") setTosUrl(newUrl);
         else setPrivacyUrl(newUrl);
         router.refresh();
@@ -35,9 +40,12 @@ export default function PrivacyClient({ initialRequests, initialSettings }: { in
   };
 
   const handleRetentionChange = (val: string) => {
+    const prev = retentionPeriod;
     setRetentionPeriod(val);
     startTransition(async () => {
-      await savePrivacySetting("PRIVACY_RETENTION", val);
+      const res = await savePrivacySetting("PRIVACY_RETENTION", val);
+      if (!res.success) { setRetentionPeriod(prev); return setNotice({ ok: false, text: res.error || "Could not save." }); }
+      setNotice({ ok: true, text: "Retention period saved." });
       router.refresh();
     });
   };
@@ -50,6 +58,7 @@ export default function PrivacyClient({ initialRequests, initialSettings }: { in
       </div>
 
       <div className="p-6 space-y-8">
+         {notice && (<div className={`px-4 py-3 rounded-xl text-sm font-medium ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{notice.text}</div>)}
          {/* Data Retention */}
          <div className="bg-white border border-slate-200/60 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row gap-6 items-start justify-between">
             <div className="flex gap-4">
